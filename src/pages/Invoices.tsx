@@ -455,7 +455,7 @@ export default function Invoices() {
     doc.setFontSize(8);
     doc.setFont("helvetica", "normal");
     doc.setTextColor(148, 163, 184);
-    doc.text("Made with Endorse · e-ndorse.online", 105, 287, { align: "center" });
+    doc.text("Made with Endorse · use-endorse.com", 105, 287, { align: "center" });
 
     return doc;
   };

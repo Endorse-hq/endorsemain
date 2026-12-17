@@ -242,7 +242,7 @@ const Landing = () => {
                   <div className="flex-1 flex justify-center">
                     <div className="bg-white border border-slate-200 rounded-md px-4 py-1.5 text-[11px] text-slate-500 font-medium flex items-center gap-2 w-full max-w-[280px] justify-center shadow-sm">
                       <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
-                      <span className="font-mono">e-ndorse.online/sign</span>
+                      <span className="font-mono">use-endorse.com/sign</span>
                     </div>
                   </div>
                 </div>

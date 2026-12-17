@@ -201,7 +201,7 @@ const WhatsAppVerify = () => {
       </div>
       {children}
       <p className="mt-6 text-center text-xs text-slate-500">
-        Secure signing powered by <a href="https://e-ndorse.online" className="underline">Endorse</a>
+        Secure signing powered by <a href="https://use-endorse.com" className="underline">Endorse</a>
       </p>
     </div>
   );

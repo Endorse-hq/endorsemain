@@ -39,7 +39,7 @@ export interface SignatureRecord {
   signerUid?: string;
 }
 
-export const VERIFY_BASE_URL = 'https://www.e-ndorse.online/verify';
+export const VERIFY_BASE_URL = 'https://use-endorse.com/verify';
 
 export const isSigned = (r: SignatureRecord) => r.status === 'signed' || r.status === 'completed';
 export const contactOf = (r: SignatureRecord) => r.recipientEmail || r.recipientPhone || '';
