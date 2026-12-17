@@ -5,4 +5,4 @@ Disallow: /settings
 Disallow: /sign/
 Disallow: /admin/
 
-Sitemap: https://e-ndorse.online/sitemap.xml
+Sitemap: https://use-endorse.com/sitemap.xml

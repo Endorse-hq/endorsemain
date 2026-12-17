@@ -1,99 +1,99 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://e-ndorse.online/</loc>
+    <loc>https://use-endorse.com/</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/blog</loc>
+    <loc>https://use-endorse.com/blog</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/auth</loc>
+    <loc>https://use-endorse.com/auth</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/conversion</loc>
+    <loc>https://use-endorse.com/conversion</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <!-- About page hidden for now
   <url>
-    <loc>https://e-ndorse.online/about</loc>
+    <loc>https://use-endorse.com/about</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   -->
   <url>
-    <loc>https://e-ndorse.online/help-center</loc>
+    <loc>https://use-endorse.com/help-center</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/api-docs</loc>
+    <loc>https://use-endorse.com/api-docs</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/privacy</loc>
+    <loc>https://use-endorse.com/privacy</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/terms</loc>
+    <loc>https://use-endorse.com/terms</loc>
     <lastmod>2026-05-06</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/product/esign</loc>
+    <loc>https://use-endorse.com/product/esign</loc>
     <lastmod>2026-10-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/product/send-for-signature</loc>
+    <loc>https://use-endorse.com/product/send-for-signature</loc>
     <lastmod>2026-10-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/product/invoices</loc>
+    <loc>https://use-endorse.com/product/invoices</loc>
     <lastmod>2026-10-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/product/templates</loc>
+    <loc>https://use-endorse.com/product/templates</loc>
     <lastmod>2026-10-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/solutions/sales-operations</loc>
+    <loc>https://use-endorse.com/solutions/sales-operations</loc>
     <lastmod>2026-10-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/solutions/hr-recruiting</loc>
+    <loc>https://use-endorse.com/solutions/hr-recruiting</loc>
     <lastmod>2026-10-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://e-ndorse.online/solutions/legal-compliance</loc>
+    <loc>https://use-endorse.com/solutions/legal-compliance</loc>
     <lastmod>2026-10-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
