@@ -1,7 +1,7 @@
 import { onCall, HttpsError, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
-import * as nodemailer from "nodemailer";
+import { getTransporter, senderAddress } from "./mailer";
 import * as crypto from "crypto";
 import { defineSecret } from "firebase-functions/params";
 import axios from "axios";
@@ -44,36 +44,6 @@ function escapeHtml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
   }[c] as string));
-}
-
-let transporter: nodemailer.Transporter | null = null;
-
-function getTransporter() {
-  if (!transporter) {
-    // Try to get from Secret Manager, fallback to process.env for local emulator
-    let user = "";
-    let pass = "";
-    
-    try {
-      user = gmailEmail.value();
-      pass = gmailPassword.value();
-    } catch (e) {
-      user = process.env.GMAIL_EMAIL || "";
-      pass = process.env.GMAIL_PASSWORD || "";
-    }
-
-    if (!user || !pass) {
-      console.warn("Warning: GMAIL_EMAIL or GMAIL_PASSWORD is not set. Email features will fail.");
-    }
-
-    transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: { user, pass },
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-    });
-  }
-  return transporter;
 }
 
 const APP_URL = "https://e-ndorse.online"; // Updated to new custom domain
@@ -199,7 +169,7 @@ export const inviteToSign = onCall({ secrets: [gmailEmail, gmailPassword], cors:
 
     // Set a timeout for the mail sending to avoid hanging forever
     const mailOptions = {
-      from: `"Endorse" <${gmailEmail.value()}>`,
+      from: `"Endorse" <${senderAddress()}>`,
       to: recipientEmail,
       subject: "You have been invited to sign a document",
       text: `You have been invited to sign "${originalData?.name}".\n\nPlease click the link below to access your dashboard and sign the document:\n${documentLink}\n\nBest,\nEndorse Team`,
@@ -291,7 +261,7 @@ export const sendDocument = onCall({ secrets: [gmailEmail, gmailPassword], cors:
 
   try {
     await getTransporter().sendMail({
-      from: `"Endorse" <${gmailEmail.value()}>`,
+      from: `"Endorse" <${senderAddress()}>`,
       replyTo: senderEmail,
       to: recipientEmail.trim(),
       subject: isInvoice
@@ -352,7 +322,7 @@ export const remindPlanExpiry = onSchedule(
         const planName = data.plan === "business" ? "Business" : "Pro";
         const endsOn = data.planExpiresAt.toDate().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
         await getTransporter().sendMail({
-          from: `"Endorse" <${gmailEmail.value()}>`,
+          from: `"Endorse" <${senderAddress()}>`,
           to: email,
           subject: `Your Endorse ${planName} plan ends on ${endsOn}`,
           html: emailShell(`
@@ -412,7 +382,7 @@ export const sendAgreementInvite = onCall({ secrets: [gmailEmail, gmailPassword]
 
   try {
     await getTransporter().sendMail({
-      from: `"${senderName.replace(/["\r\n]/g, "")} via Endorse" <${gmailEmail.value()}>`,
+      from: `"${senderName.replace(/["\r\n]/g, "")} via Endorse" <${senderAddress()}>`,
       replyTo: docData.ownerEmail,
       to: docData.recipientEmail,
       subject: `${senderName} sent you "${docData.name}" to sign`,
@@ -475,7 +445,7 @@ export const notifyAgreementSigned = onCall({ secrets: [gmailEmail, gmailPasswor
     const transporter = getTransporter();
 
     if (docData.recipientEmail) await transporter.sendMail({
-      from: `"Endorse" <${gmailEmail.value()}>`,
+      from: `"Endorse" <${senderAddress()}>`,
       to: docData.recipientEmail,
       subject: `You signed "${docData.name}"`,
       text: `Hi ${signerName},\n\nYour signature on "${docData.name}" was recorded on ${signedDateStr}. ${senderName} has been notified.\n\nEndorse`,
@@ -487,7 +457,7 @@ export const notifyAgreementSigned = onCall({ secrets: [gmailEmail, gmailPasswor
 
     if (docData.ownerEmail) {
       await transporter.sendMail({
-        from: `"Endorse" <${gmailEmail.value()}>`,
+        from: `"Endorse" <${senderAddress()}>`,
         to: docData.ownerEmail,
         subject: `${signerName} signed "${docData.name}"`,
         text: `${signerName} (${signerContact}) signed "${docData.name}" on ${signedDateStr}.\n\nDownload the signed copy from Team Management:\n${APP_URL}/team\n\nEndorse`,
@@ -1484,15 +1454,9 @@ export const inviteTeamMember = onCall({
     const inviteLink = `${APP_URL}/auth?mode=signup&inviteToken=${token}`;
     
     const transporter = getTransporter();
-    let fromAddress = "noreply@e-ndorse.online";
-    try {
-      fromAddress = process.env.GMAIL_EMAIL || gmailEmail.value();
-    } catch (e) {
-      console.warn("Using fallback from address");
-    }
 
     await transporter.sendMail({
-      from: `"Endorse" <${fromAddress}>`,
+      from: `"Endorse" <${senderAddress()}>`,
       to: inviteEmail,
       subject: "You've been invited to join a team on Endorse",
       html: `<p>You have been invited to join a team on Endorse.</p><p>Click the link below to accept the invitation:</p><a href="${inviteLink}">Join Team</a>`

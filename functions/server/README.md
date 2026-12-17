@@ -12,7 +12,9 @@ Firebase Auth stay on the free Spark plan; only the backend code moves.
    | Name | Value |
    |---|---|
    | `FIREBASE_SERVICE_ACCOUNT` | Firebase console → Project settings → Service accounts → **Generate new private key**; paste the whole JSON |
-   | `GMAIL_EMAIL`, `GMAIL_PASSWORD` | Gmail address + App Password |
+   | `RESEND_API_KEY` | Resend key; emails then come from `noreply@use-endorse.com` (verify the domain in Resend first) |
+   | `EMAIL_FROM` | Optional: a different sender address for Resend |
+   | `GMAIL_EMAIL`, `GMAIL_PASSWORD` | Gmail address + App Password; used only when `RESEND_API_KEY` is not set |
    | `POSTGRES_URL` | The Postgres URL Prisma uses |
    | `PAYSTACK_SECRET_KEY_LIVE`, `PAYSTACK_SECRET_KEY_TEST` | Paystack keys |
    | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe keys |
