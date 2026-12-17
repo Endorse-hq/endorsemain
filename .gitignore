@@ -54,3 +54,6 @@ public/pdfjs
 
 # Public browser config for production builds (Vercel); these values ship in the site bundle anyway.
 !.env.production
+
+# Cloudflare local tooling
+.wrangler/
