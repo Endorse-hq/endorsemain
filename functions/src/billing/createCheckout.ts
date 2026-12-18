@@ -54,11 +54,18 @@ const hasPaidPolarSubscription = async (uid: string): Promise<boolean> => {
 const portalUrl = async (uid: string, returnUrl: string): Promise<string> => {
   const user = await admin.firestore().collection("users").doc(uid).get();
   const polarCustomerId = user.get("polarCustomerId");
-  const session = await polarClient().customerSessions.create(
-    typeof polarCustomerId === "string" && polarCustomerId
-      ? { customer_id: polarCustomerId, return_url: returnUrl }
-      : { external_customer_id: uid, return_url: returnUrl },
-  );
+  if (typeof polarCustomerId === "string" && polarCustomerId) {
+    try {
+      const session = await polarClient().customerSessions.create({ customer_id: polarCustomerId, return_url: returnUrl });
+      return session.customer_portal_url;
+    } catch (err) {
+      // A saved ID from the other Polar environment (e.g. a sandbox test) isn't found here;
+      // fall back to looking the customer up by our uid.
+      const status = (err as { statusCode?: number })?.statusCode;
+      if (status !== 404 && status !== 422) throw err;
+    }
+  }
+  const session = await polarClient().customerSessions.create({ external_customer_id: uid, return_url: returnUrl });
   return session.customer_portal_url;
 };
 
