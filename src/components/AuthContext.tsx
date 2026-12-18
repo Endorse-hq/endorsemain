@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { onAuthStateChanged, User, signOut } from 'firebase/auth';
 import { auth, db } from '@/components/client';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 
 interface UserProfile {
   plan?: string;
@@ -39,33 +39,50 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    // The profile is watched live, so a plan switched on by the payment webhook shows up
+    // without a reload.
+    let stopProfile: (() => void) | null = null;
+
+    const stopAuth = onAuthStateChanged(auth, (user) => {
+      stopProfile?.();
+      stopProfile = null;
       setUser(user);
 
-      if (user) {
-        try {
-          const docRef = doc(db, "users", user.uid);
-          const docSnap = await getDoc(docRef);
-          if (docSnap.exists()) {
-            setUserProfile(docSnap.data() as UserProfile);
-          } else {
-            setUserProfile({ plan: 'free' });
-          }
-        } catch (error: any) {
+      if (!user) {
+        setUserProfile(null);
+        setLoading(false);
+        return;
+      }
+
+      let firstLoad = true;
+      const loaded = () => {
+        if (firstLoad) {
+          firstLoad = false;
+          setLoading(false);
+        }
+      };
+      stopProfile = onSnapshot(
+        doc(db, "users", user.uid),
+        (docSnap) => {
+          setUserProfile(docSnap.exists() ? (docSnap.data() as UserProfile) : { plan: 'free' });
+          loaded();
+        },
+        (error) => {
           if (error.code !== 'unavailable') {
             console.error("Error fetching user profile:", error);
             // Show error so we know if it's a permission issue
             import('sonner').then(({ toast }) => toast.error("Error fetching profile: " + error.message));
           }
           setUserProfile({ plan: 'free' });
-        }
-      } else {
-        setUserProfile(null);
-      }
-      setLoading(false);
+          loaded();
+        },
+      );
     });
 
-    return () => unsubscribe();
+    return () => {
+      stopAuth();
+      stopProfile?.();
+    };
   }, []);
 
   const signOutUser = async () => {

@@ -2,6 +2,7 @@ import { onCall, HttpsError, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
 import { getTransporter, senderAddress } from "./mailer";
+import { isVerifiedAdmin } from "./admins";
 import * as crypto from "crypto";
 import { defineSecret } from "firebase-functions/params";
 import axios from "axios";
@@ -48,13 +49,6 @@ function escapeHtml(value: unknown): string {
 
 const APP_URL = "https://e-ndorse.online"; // Updated to new custom domain
 
-const ADMIN_EMAILS = ["bankoleebenezer111@gmail.com", "omakaoe@gmail.com", "ayindeenny112@gmail.com"];
-
-// Admin rights require the admin address to be *verified*: anyone can create an email/password
-// account for an address they don't own, so an unverified claim on an admin email proves nothing.
-function isVerifiedAdmin(auth: { token: { email?: string; email_verified?: boolean } } | undefined): boolean {
-  return !!auth?.token.email && auth.token.email_verified === true && ADMIN_EMAILS.includes(auth.token.email);
-}
 
 // Per-user daily cap on emails/messages the app sends on someone's behalf, so a compromised or
 // malicious account can't use our Gmail / WhatsApp sender to spam people.

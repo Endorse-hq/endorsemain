@@ -10,6 +10,8 @@ import { AppHeader } from "@/components/AppHeader";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { updateProfile, updatePassword, EmailAuthProvider, reauthenticateWithCredential, multiFactor, TotpMultiFactorGenerator, TotpSecret } from "firebase/auth";
 import { httpsCallable } from "@/lib/callable";
+import { FREE_DOCUMENT_LIMIT, FREE_LIMIT_ENFORCED, planStatus } from "@/lib/plan";
+import { billingErrorMessage, openBillingPortal } from "@/lib/billing";
 import { functions, auth, db, storage } from "@/components/client";
 import { setDoc, doc } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
@@ -228,23 +230,11 @@ const Settings = () => {
   const handleManageBilling = async () => {
     setIsUpgrading(true);
     try {
-      const useStripe = !!userProfile?.stripeCustomerId || (window.location.hostname !== "localhost");
-      const functionName = useStripe ? 'manageStripeSubscription' : 'managePaystackSubscription';
-      const manageSubscription = httpsCallable(functions, functionName);
-
-      const { data }: any = await manageSubscription({
-        returnUrl: window.location.href,
-      });
-
-      if (data?.url) {
-        window.location.href = data.url;
-      } else if (data?.message) {
-        toast.info(data.message);
-      }
+      await openBillingPortal();
+      // The browser is leaving for Polar's billing page.
     } catch (error: any) {
       console.error(error);
-      toast.error("Failed to load billing portal.");
-    } finally {
+      toast.error(billingErrorMessage(error, "We couldn't open billing. Please try again."));
       setIsUpgrading(false);
     }
   };
@@ -380,6 +370,44 @@ const Settings = () => {
           <div className="flex-1 w-full min-w-0">
             {activeTab === "profile" && (
               <div className="grid gap-6 max-w-2xl animate-in fade-in slide-in-from-bottom-2 duration-300">
+                {/* Plan & billing */}
+                {(() => {
+                  // Admins count as Business, unless they have a real Polar subscription (when testing).
+                  const polarPlan = userProfile?.paymentProvider === "polar";
+                  const plan = planStatus(userProfile, isAdmin && !polarPlan);
+                  const canceling = userProfile?.planStatus === "canceling";
+                  const pastDue = userProfile?.planStatus === "past_due";
+                  const dateText = plan.endsAt?.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+                  let detail: string;
+                  if (!plan.paid) detail = `${Math.min(plan.freeUsed, FREE_DOCUMENT_LIMIT)} of ${FREE_DOCUMENT_LIMIT} free documents used.`;
+                  else if (polarPlan && pastDue) detail = "Your last payment didn't go through. Update your card in billing to keep your plan.";
+                  else if (polarPlan && canceling && dateText) detail = `Cancelled. You keep ${plan.name} until ${dateText}.`;
+                  else if (polarPlan) detail = "Renews monthly. Manage your card, invoices or plan in billing.";
+                  else if (dateText) detail = `Active until ${dateText}.`;
+                  else detail = "Active.";
+                  return (
+                    <Card className="border-slate-200/80 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900 rounded-2xl overflow-hidden">
+                      <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6">
+                        <div className="flex items-start gap-3">
+                          <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-[#0A66C2]" />
+                          <div>
+                            <p className="text-sm font-bold text-slate-900 dark:text-white">{plan.name} plan</p>
+                            <p className={`text-sm ${pastDue && polarPlan ? "text-amber-700" : "text-muted-foreground"}`}>{detail}</p>
+                          </div>
+                        </div>
+                        {polarPlan ? (
+                          <Button variant="outline" onClick={handleManageBilling} disabled={isUpgrading} className="shrink-0">
+                            {isUpgrading ? "Opening…" : "Manage billing"}
+                          </Button>
+                        ) : !plan.paid && (FREE_LIMIT_ENFORCED || isAdmin) ? (
+                          <Button onClick={() => handleUpgrade("pro")} className="shrink-0 bg-[#0A66C2] hover:bg-[#08519c]">
+                            Upgrade
+                          </Button>
+                        ) : null}
+                      </CardContent>
+                    </Card>
+                  );
+                })()}
                 <Card className="border-slate-200/80 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900 rounded-2xl overflow-hidden">
                   <CardHeader className="pb-4">
                     <CardTitle className="text-lg font-bold text-slate-900 dark:text-white">Profile Details</CardTitle>

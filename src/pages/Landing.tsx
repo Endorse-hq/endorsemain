@@ -5,6 +5,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 
 import { useAuth } from "@/components/AuthContext";
+import { PAID_PLANS, formatPrice } from "@/lib/plans";
 import { ChatWidget } from "@/components/ChatWidget";
 import {
   UploadCloud,
@@ -36,8 +37,8 @@ const tiers = [
   },
   {
     name: 'Pro',
-    price: '$8',
-    frequency: '/30 days',
+    price: formatPrice(PAID_PLANS.pro),
+    frequency: `/${PAID_PLANS.pro.period}`,
     features: ['Unlimited signing and sending', 'Email and WhatsApp signers', 'Signing status tracking'],
     color: 'text-[#0A66C2]',
     buttonColor: 'bg-[#0A66C2] text-white hover:bg-[#08519c] focus-visible:outline-[#0A66C2]',
@@ -45,8 +46,8 @@ const tiers = [
   },
   {
     name: 'Business',
-    price: '$15',
-    frequency: '/30 days',
+    price: formatPrice(PAID_PLANS.business),
+    frequency: `/${PAID_PLANS.business.period}`,
     features: ['Everything in Pro', 'Team management', 'Custom branding'],
     color: 'text-slate-900',
     buttonColor: 'bg-[#FFC83D] text-slate-900 hover:bg-[#e6b435] focus-visible:outline-[#FFC83D]',
@@ -735,7 +736,7 @@ const Landing = () => {
                   id: "faq-6",
                   category: "Pricing & Billing",
                   q: "Will I be charged automatically?",
-                  a: "No. Each payment covers 30 days and nothing renews automatically. We email you a few days before your plan ends, and you can renew whenever you like — there's nothing to cancel."
+                  a: "Yes. Pro and Business are monthly subscriptions that renew each month until you cancel. You can cancel any time from Settings, and you keep your plan until the end of the month you've paid for. Receipts are emailed after each payment."
                 },
                 {
                   id: "faq-7",
