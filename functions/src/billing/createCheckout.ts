@@ -1,0 +1,107 @@
+/**
+ * createCheckout({ plan }): starts a Polar checkout for the signed-in user and returns { url }.
+ * createBillingPortal(): returns { url } for the Polar customer portal (manage, cancel, invoices).
+ *
+ * The client only names the plan. The product, and so the price, is chosen here from the
+ * POLAR_PRODUCT_* env vars. A user who already has a paid Polar subscription is sent to the
+ * customer portal instead, so nobody ends up with two subscriptions.
+ */
+import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
+import * as admin from "firebase-admin";
+import { PaidPlan, polarClient, polarProductId } from "./polarClient";
+import { ENTITLED_STATUSES } from "./subscriptions";
+
+// Sites the app runs on. Checkout returns the user to the one they came from, because
+// sign-in is kept per site.
+const ALLOWED_ORIGINS = [
+  "https://use-endorse.com",
+  "https://www.use-endorse.com",
+  "https://e-ndorse.online",
+  "https://www.e-ndorse.online",
+  "http://localhost:8080",
+  "http://localhost:5173",
+];
+const DEFAULT_ORIGIN = "https://use-endorse.com";
+
+const appOrigin = (request: CallableRequest): string => {
+  const origin = String(request.rawRequest?.headers?.origin || "");
+  return ALLOWED_ORIGINS.includes(origin) ? origin : DEFAULT_ORIGIN;
+};
+
+const requireVerifiedUser = (request: CallableRequest) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Please sign in to upgrade.");
+  }
+  const { email, email_verified: emailVerified } = request.auth.token;
+  if (!email || !emailVerified) {
+    throw new HttpsError("failed-precondition", "Please verify your email address before upgrading.");
+  }
+  return { uid: request.auth.uid, email, name: request.auth.token.name as string | undefined };
+};
+
+const hasPaidPolarSubscription = async (uid: string): Promise<boolean> => {
+  const snap = await admin.firestore().collection("subscriptions")
+    .where("userId", "==", uid)
+    .where("status", "in", ENTITLED_STATUSES)
+    .limit(1)
+    .get();
+  return !snap.empty;
+};
+
+const portalUrl = async (uid: string, returnUrl: string): Promise<string> => {
+  const session = await polarClient().customerSessions.create({
+    external_customer_id: uid,
+    return_url: returnUrl,
+  });
+  return session.customer_portal_url;
+};
+
+// Logs what went wrong without tokens or personal data, and gives the client a plain message.
+const billingError = (action: string, uid: string, err: unknown, message: string): HttpsError => {
+  if (err instanceof HttpsError) return err;
+  const e = err as { name?: string; message?: string; statusCode?: number };
+  console.error(`[billing] ${action} failed`, { uid, error: e?.name, status: e?.statusCode, message: e?.message });
+  return new HttpsError("internal", message);
+};
+
+export const createCheckout = onCall({ cors: true }, async (request) => {
+  const { uid, email, name } = requireVerifiedUser(request);
+  const plan = request.data?.plan;
+  if (plan !== "pro" && plan !== "business") {
+    throw new HttpsError("invalid-argument", "Unknown plan.");
+  }
+  const origin = appOrigin(request);
+
+  try {
+    // Already subscribed (same plan, or switching between Pro and Business): the portal
+    // handles plan changes on the existing subscription.
+    if (await hasPaidPolarSubscription(uid)) {
+      console.log("[billing] createCheckout: already subscribed, sending to portal", { uid, plan });
+      return { url: await portalUrl(uid, `${origin}/settings`), portal: true };
+    }
+
+    const checkout = await polarClient().checkouts.create({
+      products: [polarProductId(plan as PaidPlan)],
+      // Polar links the checkout to the existing customer with this ID, or creates one.
+      external_customer_id: uid,
+      customer_email: email,
+      customer_name: name || null,
+      success_url: `${origin}/billing/success?checkout_id={CHECKOUT_ID}`,
+      return_url: `${origin}/payment?plan=${plan}`,
+      metadata: { uid, plan },
+    });
+    console.log("[billing] createCheckout", { uid, plan, checkoutId: checkout.id });
+    return { url: checkout.url, portal: false };
+  } catch (err) {
+    throw billingError("createCheckout", uid, err, "We couldn't start the checkout. Please try again in a moment.");
+  }
+});
+
+export const createBillingPortal = onCall({ cors: true }, async (request) => {
+  const { uid } = requireVerifiedUser(request);
+  try {
+    return { url: await portalUrl(uid, `${appOrigin(request)}/settings`) };
+  } catch (err) {
+    throw billingError("createBillingPortal", uid, err, "We couldn't open billing. Please try again in a moment.");
+  }
+});

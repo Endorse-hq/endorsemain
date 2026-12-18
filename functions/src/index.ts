@@ -2033,3 +2033,7 @@ export const chatAssistant = onCall({
     throw new HttpsError("internal", "The assistant couldn't reply.");
   }
 });
+
+// --- Polar billing (QA issues #42, #43) ---
+export { createCheckout, createBillingPortal } from "./billing/createCheckout";
+export { polarWebhook } from "./billing/polarWebhook";
