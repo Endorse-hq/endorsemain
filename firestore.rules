@@ -29,7 +29,8 @@ service cloud.firestore {
     // which bypasses these rules entirely).
     // Plan and free-document usage are only ever written by Cloud Functions.
     function protectedUserFields() {
-      return ['plan', 'stripeCustomerId', 'teamId', 'planExpiresAt', 'planReminderSent', 'freeDocsUsed'];
+      return ['plan', 'stripeCustomerId', 'teamId', 'planExpiresAt', 'planReminderSent', 'freeDocsUsed',
+        'planStatus', 'polarCustomerId', 'paymentProvider'];
     }
 
     function touchesProtectedUserFields() {
@@ -207,6 +208,13 @@ service cloud.firestore {
     // Functions via the Admin SDK (which bypasses these rules entirely).
     match /whatsapp_otps/{docId} {
       allow read, write: if false;
+    }
+
+    // Copies of Polar subscriptions, written only by the polarWebhook function.
+    // A user can read their own; billing_events stays server-only (caught by the default below).
+    match /subscriptions/{subscriptionId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
     }
 
     // Deny everything else by default.
