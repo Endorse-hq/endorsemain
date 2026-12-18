@@ -49,20 +49,32 @@ const hasPaidPolarSubscription = async (uid: string): Promise<boolean> => {
   return !snap.empty;
 };
 
+// Opens a customer-portal session. Uses the Polar customer ID the webhook saved on the user
+// when there is one (the most direct match), otherwise Polar's link to our uid.
 const portalUrl = async (uid: string, returnUrl: string): Promise<string> => {
-  const session = await polarClient().customerSessions.create({
-    external_customer_id: uid,
-    return_url: returnUrl,
-  });
+  const user = await admin.firestore().collection("users").doc(uid).get();
+  const polarCustomerId = user.get("polarCustomerId");
+  const session = await polarClient().customerSessions.create(
+    typeof polarCustomerId === "string" && polarCustomerId
+      ? { customer_id: polarCustomerId, return_url: returnUrl }
+      : { external_customer_id: uid, return_url: returnUrl },
+  );
   return session.customer_portal_url;
 };
 
-// Logs what went wrong without tokens or personal data, and gives the client a plain message.
+// Logs what went wrong (Polar's error reply, never tokens) and gives the client a plain message
+// with Polar's status code, so a failure can be told apart without the server logs.
 const billingError = (action: string, uid: string, err: unknown, message: string): HttpsError => {
   if (err instanceof HttpsError) return err;
-  const e = err as { name?: string; message?: string; statusCode?: number };
-  console.error(`[billing] ${action} failed`, { uid, error: e?.name, status: e?.statusCode, message: e?.message });
-  return new HttpsError("internal", message);
+  const e = err as { name?: string; message?: string; statusCode?: number; error?: unknown };
+  let detail = "";
+  try {
+    detail = JSON.stringify(e?.error ?? null).slice(0, 1000);
+  } catch {
+    detail = String(e?.error);
+  }
+  console.error(`[billing] ${action} failed`, { uid, error: e?.name, status: e?.statusCode, message: e?.message, detail });
+  return new HttpsError("internal", e?.statusCode ? `${message} (Polar ${e.statusCode})` : message);
 };
 
 export const createCheckout = onCall({ cors: true }, async (request) => {
