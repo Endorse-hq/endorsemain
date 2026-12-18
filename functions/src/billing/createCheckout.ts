@@ -8,7 +8,8 @@
  */
 import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
-import { PaidPlan, polarClient, polarProductId } from "./polarClient";
+import { PaidPlan, polarClient, polarProductId, polarServer } from "./polarClient";
+import { isVerifiedAdmin } from "../admins";
 import { ENTITLED_STATUSES } from "./subscriptions";
 
 // Sites the app runs on. Checkout returns the user to the one they came from, because
@@ -70,6 +71,11 @@ export const createCheckout = onCall({ cors: true }, async (request) => {
   if (plan !== "pro" && plan !== "business") {
     throw new HttpsError("invalid-argument", "Unknown plan.");
   }
+  // A sandbox checkout takes test cards, so while POLAR_SERVER is "sandbox" only admins may start
+  // one; otherwise anyone could get a paid plan on the live site with a test card.
+  if (polarServer() === "sandbox" && !isVerifiedAdmin(request.auth)) {
+    throw new HttpsError("failed-precondition", "Paid plans aren't open yet. Everything is free for now.");
+  }
   const origin = appOrigin(request);
 
   try {
@@ -87,7 +93,7 @@ export const createCheckout = onCall({ cors: true }, async (request) => {
       customer_email: email,
       customer_name: name || null,
       success_url: `${origin}/billing/success?checkout_id={CHECKOUT_ID}`,
-      return_url: `${origin}/payment?plan=${plan}`,
+      return_url: `${origin}/payment?plan=${plan}&checkout=cancelled`,
       metadata: { uid, plan },
     });
     console.log("[billing] createCheckout", { uid, plan, checkoutId: checkout.id });

@@ -16,6 +16,7 @@ const Blog = lazy(() => import("./pages/Blog"));
 // About page is hidden for now; uncomment this and the /about route to bring it back.
 // import About from "./pages/About";
 const Payment = lazy(() => import("./Payment"));
+const BillingSuccess = lazy(() => import("./pages/BillingSuccess"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 const Terms = lazy(() => import("./pages/Terms"));
 const CookiePolicy = lazy(() => import("./pages/CookiePolicy"));
@@ -82,6 +83,7 @@ const App = () => (
             <Route path="/invoices" element={<Invoices />} />
             <Route path="/team" element={<Team />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/billing/success" element={<BillingSuccess />} />
             <Route path="/admin/blog" element={<AdminBlog />} />
             <Route path="/admin/help" element={<AdminHelpCenter />} />
           </Route>
