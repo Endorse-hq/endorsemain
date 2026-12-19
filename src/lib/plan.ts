@@ -10,7 +10,7 @@ export const FREE_DOCUMENT_LIMIT = 3;
  * and only after that deploy firestore.rules. While false, documents are not marked "uncounted",
  * so nothing sent in the meantime gets stuck once the rules go live.
  */
-export const FREE_LIMIT_ENFORCED = false;
+export const FREE_LIMIT_ENFORCED = true;
 
 export interface PlanStatus {
   paid: boolean;
