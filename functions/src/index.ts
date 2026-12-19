@@ -848,7 +848,7 @@ export const convertDocument = onCall({
 
 // Prices live here, on the server. The browser only says which plan it wants, so nobody can
 // change what they pay, and the webhook checks the amount actually paid before upgrading.
-const PLAN_PRICES_USD: Record<string, number> = { pro: 8, business: 15 };
+const PLAN_PRICES_USD: Record<string, number> = { pro: 1.99, business: 7.99 };
 // Fixed conversion for Paystack charges, in Naira per US dollar.
 const NGN_PER_USD = 1600;
 const planPriceKobo = (planId: string) => Math.round(PLAN_PRICES_USD[planId] * 100 * NGN_PER_USD);
@@ -1026,7 +1026,7 @@ export const initializeStripeSession = onCall({ secrets: [stripeSecretKey], cors
               name: `${planId.toUpperCase()} Plan Subscription`,
               description: `Upgrade to ${planId} plan on Endorse`,
             },
-            unit_amount: PLAN_PRICES_USD[planId] * 100, // amount in cents
+            unit_amount: Math.round(PLAN_PRICES_USD[planId] * 100), // amount in cents
           },
           quantity: 1,
         },
@@ -1073,7 +1073,7 @@ export const handlePaymentWebhook = onRequest({ secrets: [stripeSecretKey, strip
         !!planId && planId in PLAN_PRICES_USD &&
         session.payment_status === "paid" &&
         session.currency === "usd" &&
-        (session.amount_total ?? 0) >= PLAN_PRICES_USD[planId] * 100;
+        (session.amount_total ?? 0) >= Math.round(PLAN_PRICES_USD[planId] * 100);
 
       if (userId && planId && paidInFull) {
         await grantPaidPlan(userId, planId, `stripe_${session.id}`);
@@ -1936,7 +1936,7 @@ What Endorse does:
 - Free file tools at /conversion: Word to PDF, PDF to Word, Image to PDF, Merge PDF.
 - Supported uploads: PDF, .doc, .docx (Word is converted to PDF; layout may change, so upload a PDF for exact formatting).
 
-Pricing: Free $0 (3 free documents). Pro $8 per 30 days (unlimited signing and sending, email and WhatsApp signers, status tracking). Business $15 per 30 days (everything in Pro, team management, custom branding). Payments never auto-renew; we email before a plan ends. Signing documents other people send you is always free.
+Pricing: Free $0 (3 free documents). Pro $1.99 per 30 days (unlimited signing and sending, email and WhatsApp signers, status tracking). Business $7.99 per 30 days (everything in Pro, team management, custom branding). Payments never auto-renew; we email before a plan ends. Signing documents other people send you is always free.
 
 Legal: simple electronic signatures of the kind recognised under the US ESIGN Act, UETA and EU eIDAS. Some documents (e.g. wills, some land transfers) still need wet signatures or a notary. Give general information only, not legal advice.
 

@@ -18,7 +18,7 @@ export const PAID_PLANS: Record<PaidPlanId, PaidPlan> = {
   pro: {
     id: "pro",
     name: "Pro",
-    priceUsd: 8,
+    priceUsd: 1.99,
     period: "month",
     description: "For individuals and professionals",
     features: ["Unlimited signing and sending", "Templates and invoices", "Signing status tracking", "Priority support"],
@@ -26,7 +26,7 @@ export const PAID_PLANS: Record<PaidPlanId, PaidPlan> = {
   business: {
     id: "business",
     name: "Business",
-    priceUsd: 15,
+    priceUsd: 7.99,
     period: "month",
     description: "For teams and companies",
     features: ["Everything in Pro", "Team management", "Custom branding", "24/7 support"],
@@ -37,5 +37,5 @@ export const PAID_PLAN_LIST = [PAID_PLANS.pro, PAID_PLANS.business];
 
 export const isPaidPlanId = (value: unknown): value is PaidPlanId => value === "pro" || value === "business";
 
-/** "$8" */
+/** "$1.99", "$7.99" */
 export const formatPrice = (plan: PaidPlan) => `$${plan.priceUsd}`;
