@@ -109,6 +109,9 @@ const Dashboard = () => {
   const [showUpgrade, setShowUpgrade] = useState(false);
   const plan = planStatus(userProfile, isAdmin);
   const freeDocsUsed = Math.min(freeUsed ?? plan.freeUsed, FREE_DOCUMENT_LIMIT);
+  // A free account that has used all its free documents goes straight to the upgrade dialog
+  // instead of starting a document it won't be able to download or send.
+  const outOfFreeDocs = FREE_LIMIT_ENFORCED && !plan.paid && freeDocsUsed >= FREE_DOCUMENT_LIMIT;
 
   const renderPlanCard = (className = '') => (
     <Card className={className}>
@@ -260,7 +263,12 @@ const Dashboard = () => {
   };
 
   const handleFileSelect = async (file: File) => {
-    // Free documents are counted when a signed copy is downloaded, not on upload.
+    // Free documents are counted when a signed copy is downloaded or sent, but once they're
+    // used up there's no point starting another one.
+    if (outOfFreeDocs) {
+      setShowUpgrade(true);
+      return;
+    }
     const isPDF = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     const isWord = file.name.match(/\.(doc|docx)$/i) ||
       file.type === 'application/msword' ||
@@ -528,6 +536,10 @@ const Dashboard = () => {
 
 
   const handleNewDocumentClick = () => {
+    if (outOfFreeDocs) {
+      setShowUpgrade(true);
+      return;
+    }
     setShowUploadModal(true);
   };
 
