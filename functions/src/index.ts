@@ -84,6 +84,74 @@ interface AcceptInvitePayload {
   token: string;
 }
 
+// Sends the sign-up verification email through our own mailer (Resend) instead of
+// Firebase Auth's built-in sender, whose messages often never reach the inbox.
+export const sendVerificationEmail = onCall({ cors: true }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Please sign in first.");
+  }
+  const user = await admin.auth().getUser(request.auth.uid);
+  if (!user.email) {
+    throw new HttpsError("failed-precondition", "This account has no email address.");
+  }
+  if (user.emailVerified) {
+    return { success: true, alreadyVerified: true };
+  }
+  await consumeSendQuota(user.uid);
+
+  const link = await admin.auth().generateEmailVerificationLink(user.email);
+  await getTransporter().sendMail({
+    from: `"Endorse" <${senderAddress()}>`,
+    to: user.email,
+    subject: "Verify your email for Endorse",
+    text: `Welcome to Endorse!\n\nPlease confirm your email address by opening this link:\n${link}\n\nIf you didn't create an Endorse account, you can ignore this email.\n\nEndorse Team`,
+    html: `<div style="margin-bottom: 20px;"><img src="${APP_URL}/favicon.svg" alt="Endorse Logo" width="100" style="width: 100px; height: auto;" /></div><p>Welcome to Endorse!</p><p>Please confirm your email address by clicking the button below:</p><p><a href="${escapeHtml(link)}" style="display: inline-block; padding: 12px 24px; background: #0A66C2; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600;">Verify email</a></p><p style="color: #64748b; font-size: 13px;">Or paste this link into your browser:<br>${escapeHtml(link)}</p><p>If you didn't create an Endorse account, you can ignore this email.</p><p>Endorse Team</p>`,
+  });
+  return { success: true };
+});
+
+// Sends the password reset email through our own mailer (Resend). Callers aren't signed in,
+// so it never reveals whether an account exists and caps requests per address per day.
+const DAILY_RESET_LIMIT = 5;
+export const sendPasswordResetLink = onCall({ cors: true }, async (request) => {
+  const email = String(request.data?.email ?? "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 320) {
+    throw new HttpsError("invalid-argument", "Please enter a valid email address.");
+  }
+
+  const day = new Date().toISOString().slice(0, 10);
+  const key = crypto.createHash("sha256").update(email).digest("hex");
+  const ref = admin.firestore().collection("send_quota").doc(`reset_${key}_${day}`);
+  const allowed = await admin.firestore().runTransaction(async (tx) => {
+    const used = ((await tx.get(ref)).data()?.count as number) || 0;
+    if (used >= DAILY_RESET_LIMIT) return false;
+    tx.set(ref, { count: used + 1, day, kind: "password_reset", updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return true;
+  });
+  if (!allowed) {
+    throw new HttpsError("resource-exhausted", "Too many reset requests for this email. Please try again tomorrow.");
+  }
+
+  let link: string;
+  try {
+    link = await admin.auth().generatePasswordResetLink(email);
+  } catch (error: any) {
+    if (error?.code === "auth/user-not-found" || error?.code === "auth/email-not-found") {
+      return { success: true };
+    }
+    throw error;
+  }
+
+  await getTransporter().sendMail({
+    from: `"Endorse" <${senderAddress()}>`,
+    to: email,
+    subject: "Reset your Endorse password",
+    text: `We received a request to reset the password for your Endorse account.\n\nOpen this link to choose a new password:\n${link}\n\nIf you didn't ask for this, you can ignore this email; your password won't change.\n\nEndorse Team`,
+    html: `<div style="margin-bottom: 20px;"><img src="${APP_URL}/favicon.svg" alt="Endorse Logo" width="100" style="width: 100px; height: auto;" /></div><p>We received a request to reset the password for your Endorse account.</p><p><a href="${escapeHtml(link)}" style="display: inline-block; padding: 12px 24px; background: #0A66C2; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600;">Reset password</a></p><p style="color: #64748b; font-size: 13px;">Or paste this link into your browser:<br>${escapeHtml(link)}</p><p>If you didn't ask for this, you can ignore this email; your password won't change.</p><p>Endorse Team</p>`,
+  });
+  return { success: true };
+});
+
 // Function to invite a user to sign
 export const inviteToSign = onCall({ secrets: [gmailEmail, gmailPassword], cors: true }, async (request) => {
   if (!request.auth) {

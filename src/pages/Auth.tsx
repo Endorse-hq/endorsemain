@@ -18,9 +18,20 @@ import {
   confirmPasswordReset,
   sendEmailVerification,
   sendPasswordResetEmail,
+  type User,
 } from "firebase/auth";
 import { auth, functions } from "@/components/client";
 import { useAuth } from "@/components/AuthContext";
+
+// Verification emails go through our backend (Resend); Firebase's own sender is the fallback.
+async function sendVerification(user: User) {
+  try {
+    await httpsCallable(functions, "sendVerificationEmail")({});
+  } catch (error) {
+    console.error("Backend verification email failed, falling back to Firebase:", error);
+    await sendEmailVerification(user);
+  }
+}
 
 const Auth = () => {
   const [searchParams] = useSearchParams();
@@ -90,7 +101,7 @@ const Auth = () => {
     try {
       if (isSignUp) {
         const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-        await sendEmailVerification(userCredential.user);
+        await sendVerification(userCredential.user);
         setNeedsVerification(true);
         toast.success("Verification email sent! Please check your inbox.");
       } else {
@@ -120,7 +131,7 @@ const Auth = () => {
     if (auth.currentUser) {
       setLoading(true);
       try {
-        await sendEmailVerification(auth.currentUser);
+        await sendVerification(auth.currentUser);
         toast.success("Verification email resent!");
       } catch (error: any) {
         toast.error(error.message || "Failed to resend email.");
@@ -154,7 +165,17 @@ const Auth = () => {
     e.preventDefault();
     setLoading(true);
     try {
-      await sendPasswordResetEmail(auth, email);
+      try {
+        await httpsCallable(functions, "sendPasswordResetLink")({ email });
+      } catch (error: any) {
+        // Rate limits and bad input are real answers; anything else means the backend
+        // couldn't be reached, so fall back to Firebase's own sender.
+        if (error?.code === "functions/resource-exhausted" || error?.code === "functions/invalid-argument") {
+          throw error;
+        }
+        console.error("Backend reset email failed, falling back to Firebase:", error);
+        await sendPasswordResetEmail(auth, email);
+      }
       setResetSent(true);
       toast.success("Password reset email sent!");
     } catch (error: any) {
