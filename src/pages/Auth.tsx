@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, Link, useSearchParams, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ import {
   getMultiFactorResolver,
   TotpMultiFactorGenerator,
   MultiFactorError,
+  applyActionCode,
   confirmPasswordReset,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -59,6 +60,41 @@ const Auth = () => {
   const location = useLocation();
   const redirectTarget = searchParams.get("redirect");
   const from = redirectTarget || location.state?.from?.pathname || "/dashboard";
+
+  // Verification links land here as /auth?mode=verifyEmail&oobCode=...: apply the code so
+  // Firebase marks the email as verified. The ref stops a second run (codes are single-use).
+  const appliedCode = useRef<string | null>(null);
+  useEffect(() => {
+    if (mode !== "verifyEmail" || !oobCode || appliedCode.current === oobCode) return;
+    appliedCode.current = oobCode;
+    (async () => {
+      try {
+        await applyActionCode(auth, oobCode);
+        if (auth.currentUser) {
+          await auth.currentUser.reload();
+          toast.success("Email verified! Redirecting...");
+          navigate("/dashboard", { replace: true });
+        } else {
+          toast.success("Email verified! You can now log in.");
+          setIsSignUp(false);
+          navigate("/auth", { replace: true });
+        }
+      } catch (error: any) {
+        // The link may already have been used (e.g. opened twice); the account could be verified.
+        if (auth.currentUser) {
+          await auth.currentUser.reload().catch(() => undefined);
+          if (auth.currentUser.emailVerified) {
+            navigate("/dashboard", { replace: true });
+            return;
+          }
+        }
+        toast.error(error?.code === "auth/invalid-action-code" || error?.code === "auth/expired-action-code"
+          ? "This verification link has expired or was already used. Log in and click Resend Verification."
+          : error?.message || "Could not verify your email.");
+        navigate("/auth", { replace: true });
+      }
+    })();
+  }, [mode, oobCode, navigate]);
 
   useEffect(() => {
     // If we have an oobCode, we are performing an action (like resetting password)
