@@ -1,5 +1,5 @@
 import { httpsCallable } from "@/lib/callable";
-import { functions } from "@/components/client";
+import { auth, functions } from "@/components/client";
 import type { PaidPlanId } from "@/lib/plans";
 
 interface UrlResult {
@@ -13,6 +13,8 @@ interface UrlResult {
  * Throws on failure; the error's message is safe to show.
  */
 export const startCheckout = async (plan: PaidPlanId) => {
+  // Refresh the ID token so a just-verified email is reflected in it.
+  await auth.currentUser?.getIdToken(true);
   const createCheckout = httpsCallable<{ plan: PaidPlanId }, UrlResult>(functions, "createCheckout");
   const { data } = await createCheckout({ plan });
   if (!data?.url) throw new Error("We couldn't start the checkout. Please try again.");
@@ -21,6 +23,7 @@ export const startCheckout = async (plan: PaidPlanId) => {
 
 /** Opens Polar's customer portal (change plan, cancel, invoices, payment method). */
 export const openBillingPortal = async () => {
+  await auth.currentUser?.getIdToken(true);
   const createBillingPortal = httpsCallable<Record<string, never>, UrlResult>(functions, "createBillingPortal");
   const { data } = await createBillingPortal({});
   if (!data?.url) throw new Error("We couldn't open billing. Please try again.");

@@ -72,6 +72,7 @@ const Auth = () => {
         await applyActionCode(auth, oobCode);
         if (auth.currentUser) {
           await auth.currentUser.reload();
+          await auth.currentUser.getIdToken(true);
           toast.success("Email verified! Redirecting...");
           navigate("/dashboard", { replace: true });
         } else {
@@ -227,6 +228,7 @@ const Auth = () => {
       try {
         await auth.currentUser.reload();
         if (auth.currentUser.emailVerified) {
+          await auth.currentUser.getIdToken(true);
           toast.success("Email verified! Redirecting...");
           navigate("/dashboard");
         } else {

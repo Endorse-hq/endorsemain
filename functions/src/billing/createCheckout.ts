@@ -29,12 +29,16 @@ const appOrigin = (request: CallableRequest): string => {
   return ALLOWED_ORIGINS.includes(origin) ? origin : DEFAULT_ORIGIN;
 };
 
-const requireVerifiedUser = (request: CallableRequest) => {
+const requireVerifiedUser = async (request: CallableRequest) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Please sign in to upgrade.");
   }
   const { email, email_verified: emailVerified } = request.auth.token;
-  if (!email || !emailVerified) {
+  if (!email) {
+    throw new HttpsError("failed-precondition", "Please verify your email address before upgrading.");
+  }
+  // The ID token can predate verification (it's only refreshed hourly), so check the account itself.
+  if (!emailVerified && !(await admin.auth().getUser(request.auth.uid)).emailVerified) {
     throw new HttpsError("failed-precondition", "Please verify your email address before upgrading.");
   }
   return { uid: request.auth.uid, email, name: request.auth.token.name as string | undefined };
@@ -85,7 +89,7 @@ const billingError = (action: string, uid: string, err: unknown, message: string
 };
 
 export const createCheckout = onCall({ cors: true }, async (request) => {
-  const { uid, email, name } = requireVerifiedUser(request);
+  const { uid, email, name } = await requireVerifiedUser(request);
   const plan = request.data?.plan;
   if (plan !== "pro" && plan !== "business") {
     throw new HttpsError("invalid-argument", "Unknown plan.");
@@ -123,7 +127,7 @@ export const createCheckout = onCall({ cors: true }, async (request) => {
 });
 
 export const createBillingPortal = onCall({ cors: true }, async (request) => {
-  const { uid } = requireVerifiedUser(request);
+  const { uid } = await requireVerifiedUser(request);
   try {
     return { url: await portalUrl(uid, `${appOrigin(request)}/settings`) };
   } catch (err) {
