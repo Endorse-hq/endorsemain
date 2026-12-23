@@ -57,3 +57,12 @@ public/pdfjs
 
 # Cloudflare local tooling
 .wrangler/
+
+# Firebase deploy cache
+.firebase/
+
+# One-off build/deploy output saved to text files
+deploy_*.txt
+build_error*.txt
+func_list_out.txt
+functions/list.txt
