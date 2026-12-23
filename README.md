@@ -23,11 +23,20 @@ A document signing and endorsement application built with React, Vite, Firebase,
 - npm
 - Firebase CLI (`npm install -g firebase-tools`)
 
+## Project layout
+
+- `frontend/`: the website (React + Vite), deployed to Cloudflare from this folder
+- `functions/`: the backend API, deployed to Vercel
+- `firestore.rules`, `firebase.json`: Firestore rules, shared by both
+- `scripts/`: one-off admin scripts
+
 ## Installation
 
 1. **Install Frontend Dependencies**
    ```bash
+   cd frontend
    npm install
+   cd ..
    ```
 
 2. **Install Backend Dependencies**
@@ -81,7 +90,7 @@ npm run serve
 ### 2. Start the Frontend (React)
 Opens the UI in your browser.
 ```bash
-npm run dev
+cd frontend && npm run dev
 # Runs on http://localhost:5173 (or similar)
 ```
 
@@ -112,7 +121,7 @@ npm run dev
      - This is the default Firebase URL.
      - **Command:**
        ```bash
-       npm run build
+       cd frontend && npm run build && cd ..
        firebase deploy --only hosting
        ```
 
@@ -126,5 +135,5 @@ npm run dev
 ## Build
 To build the frontend for production:
 ```bash
-npm run build
+cd frontend && npm run build
 ```

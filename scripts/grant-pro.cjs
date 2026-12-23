@@ -1,4 +1,4 @@
-const admin = require('firebase-admin');
+const admin = require('../functions/node_modules/firebase-admin');
 
 // 🔴 1. Initialize the Admin SDK
 // Ideally, set GOOGLE_APPLICATION_CREDENTIALS in your environment
