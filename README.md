@@ -1,139 +1,75 @@
-## Endorse App
+# Endorse
 
-A document signing and endorsement application built with React, Vite, Firebase, and Tailwind CSS.
+Endorse lets people send documents, get them signed online, and prove later that a signed document is genuine.
 
-## Features
+Live site: **[use-endorse.com](https://use-endorse.com)**
 
-- **Document Management**: Upload and manage documents for signing.
-- **Digital Signatures**: Sign documents directly within the application using signature pads.
-- **Email Invitations**: Invite users to sign documents via email notifications.
-- **PDF Handling**: View, sign, and generate PDFs.
-- **Secure Authentication**: User authentication powered by Firebase.
+## What it does
 
-## Tech Stack
+- **Sign documents:** upload a PDF or Word file, add signers, and send it by email or WhatsApp.
+- **Verify documents:** anyone can check that a signed document hasn't been changed.
+- **Teams:** invite colleagues and work on documents together.
+- **AI help:** summaries of documents and a chat assistant.
+- **Plans:** 3 free documents, then Pro or Business plans paid through Polar.
 
-- **Frontend**: React, Vite, TypeScript, Tailwind CSS, Shadcn UI
-- **Backend**: Firebase Cloud Functions, Node.js
-- **Database**: Cloud Firestore
-- **Email Service**: Nodemailer (Gmail integration)
+## How it fits together
 
-## Prerequisites
+| Part | Folder | Where it runs |
+|---|---|---|
+| **Website**: everything users see | `frontend/` | Cloudflare |
+| **Backend**: sends emails, handles payments, processes documents | `functions/` | Vercel |
+| **Database and logins** | `firestore.rules` | Firebase (project `endorse-app`) |
 
-- Node.js (v18 or higher recommended)
-- npm
-- Firebase CLI (`npm install -g firebase-tools`)
+Other services: **Resend** sends emails, **Polar** takes payments, **Anthropic** powers the AI features, and **Meta WhatsApp** sends WhatsApp messages.
 
-## Project layout
+`scripts/` holds one-off admin scripts. You won't need them day to day.
 
-- `frontend/`: the website (React + Vite), deployed to Cloudflare from this folder
-- `functions/`: the backend API, deployed to Vercel
-- `firestore.rules`, `firebase.json`: Firestore rules, shared by both
-- `scripts/`: one-off admin scripts
+## Run it on your computer
 
-## Installation
+You need **Node.js 22** and **npm**.
 
-1. **Install Frontend Dependencies**
-   ```bash
-   cd frontend
-   npm install
-   cd ..
-   ```
-
-2. **Install Backend Dependencies**
-   ```bash
-   cd functions
-   npm install
-   cd ..
-   ```
-
-## Configuration & Secrets
-
-### 1. Local Development Secrets
-To run the backend locally with payment features (Paystack/Stripe), you must create a `.secret.local` file in the `functions/` directory.
-
-**File:** `functions/.secret.local`
-```env
-PAYSTACK_SECRET_KEY_TEST=sk_test_...
-PAYSTACK_SECRET_KEY_LIVE=sk_live_...
-STRIPE_SECRET_KEY=sk_test_...
-STRIPE_WEBHOOK_SECRET=whsec_...
-GMAIL_EMAIL=your-email@gmail.com
-GMAIL_PASSWORD=your-app-password
-```
-> **Note:** This file is ignored by git for security.
-
-### 2. Production Secrets (Firebase)
-For the live backend to work, you must set these secrets in Firebase Cloud:
+### 1. Website
 
 ```bash
-firebase functions:secrets:set PAYSTACK_SECRET_KEY_LIVE
-firebase functions:secrets:set PAYSTACK_SECRET_KEY_TEST
-firebase functions:secrets:set STRIPE_SECRET_KEY
-firebase functions:secrets:set DATABASE_URL
-firebase functions:secrets:set STRIPE_WEBHOOK_SECRET
-firebase functions:secrets:set GMAIL_EMAIL
-firebase functions:secrets:set GMAIL_PASSWORD
+cd frontend
+npm install
+cp .env.production .env.local
+npm run dev
 ```
 
----
+Open **http://localhost:8080**.
 
-## Running the Project Locally
+> ⚠️ This setup talks to the **live** backend and database, so what you do is real: emails get sent and data gets saved. Use a test account.
 
-### 1. Start the Backend (Functions Emulator)
-This runs the server-side code (payments, emails) locally.
+### 2. Backend (only if you're changing it)
+
+Ask the team for the backend's secret keys, put them in `functions/.env`, then run:
+
 ```bash
 cd functions
-npm run serve
-# Runs on http://localhost:5001
+npm install
+npm run vercel-build
+PORT=8081 npm run server
 ```
 
-### 2. Start the Frontend (React)
-Opens the UI in your browser.
-```bash
-cd frontend && npm run dev
-# Runs on http://localhost:5173 (or similar)
-```
+Then set `VITE_API_URL=http://localhost:8081` in `frontend/.env.local` and restart the website. The full list of keys is in [`functions/server/README.md`](functions/server/README.md).
 
----
+## Putting changes live
 
-## Deployment
+| What changed | How it goes live |
+|---|---|
+| **Website** (`frontend/`) | Push to `main`. Cloudflare builds and publishes it within a few minutes. |
+| **Backend** (`functions/`) | Push to `main`, then check Vercel. If no new deployment appears, click **Create Deployment** in the Vercel project. |
+| **Database rules** (`firestore.rules`) | Run `firebase deploy --only firestore:rules` |
 
-### ⚠️ IMPORTANT: You have two deployment targets
+Before you push, make sure the code builds:
+- website: `cd frontend && npm run build`
+- backend: `cd functions && npm run build`
 
-1. **Backend (Firebase Functions)**
-   - Deploys the server logic (API, Email, Payments).
-   - **Command:**
-     ```bash
-     firebase deploy --only functions
-     ```
-   - *Run this whenever you change code in the `functions/` folder.*
+If a Cloudflare build fails, the site keeps showing the last working version.
 
-2. **Frontend (Live Website)**
-   - **Target 1: GitHub Pages (www.e-ndorse.online)**
-     - This is where your custom domain points.
-     - **Command:**
-       ```bash
-       npm run deploy
-       ```
-     - *Run this to update the UI on your custom domain.*
+## Rules
 
-   - **Target 2: Firebase Hosting (endorse-app.web.app)**
-     - This is the default Firebase URL.
-     - **Command:**
-       ```bash
-       cd frontend && npm run build && cd ..
-       firebase deploy --only hosting
-       ```
-
-### Summary table
-| Component | URL | Command to Update |
-|-----------|-----|-------------------|
-| **Backend** | (Internal API) | `firebase deploy --only functions` |
-| **Live Site** | **www.e-ndorse.online** | `npm run deploy` |
-| **Test Site** | endorse-app.web.app | `firebase deploy --only hosting` |
-
-## Build
-To build the frontend for production:
-```bash
-cd frontend && npm run build
-```
+- **Never commit secrets** (`.env`, service account keys). `.gitignore` already blocks the common ones.
+- **Work on a branch** and merge to `main` when it's ready, because `main` goes live.
+- **Keep `e-ndorse.online` running.** Older emails link to it.
