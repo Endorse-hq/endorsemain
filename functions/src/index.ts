@@ -48,7 +48,7 @@ function escapeHtml(value: unknown): string {
   }[c] as string));
 }
 
-const APP_URL = "https://e-ndorse.online"; // Updated to new custom domain
+const APP_URL = "https://use-endorse.com"; // e-ndorse.online must keep working for links already sent
 
 
 // Per-user daily cap on emails/messages the app sends on someone's behalf, so a compromised or
@@ -236,7 +236,7 @@ export const inviteToSign = onCall({ secrets: [gmailEmail, gmailPassword], cors:
       to: recipientEmail,
       subject: "You have been invited to sign a document",
       text: `You have been invited to sign "${originalData?.name}".\n\nPlease click the link below to access your dashboard and sign the document:\n${documentLink}\n\nBest,\nEndorse Team`,
-      html: `<div style="margin-bottom: 20px;"><img src="https://e-ndorse.online/favicon.svg" alt="Endorse Logo" width="100" style="width: 100px; height: auto;" /></div><p>You have been invited to sign <strong>${escapeHtml(originalData?.name)}</strong>.</p><p>Please click the link below to access your dashboard and sign the document:</p><p><a href="${documentLink}">Go to Document</a></p><p>Best,<br>Endorse Team</p>`,
+      html: `<div style="margin-bottom: 20px;"><img src="${APP_URL}/favicon.svg" alt="Endorse Logo" width="100" style="width: 100px; height: auto;" /></div><p>You have been invited to sign <strong>${escapeHtml(originalData?.name)}</strong>.</p><p>Please click the link below to access your dashboard and sign the document:</p><p><a href="${documentLink}">Go to Document</a></p><p>Best,<br>Endorse Team</p>`,
     };
 
     await transporter.sendMail(mailOptions);
@@ -356,10 +356,10 @@ If you weren't expecting this, you can ignore it.`,
 
 const emailShell = (inner: string) => `
   <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 10px; background-color: #ffffff;">
-    <div style="margin-bottom: 20px;"><img src="https://e-ndorse.online/favicon.svg" alt="Endorse" width="44" /></div>
+    <div style="margin-bottom: 20px;"><img src="${APP_URL}/favicon.svg" alt="Endorse" width="44" /></div>
     ${inner}
     <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0 12px;" />
-    <p style="font-size: 12px; color: #94a3b8;">Sent with Endorse &middot; e-ndorse.online</p>
+    <p style="font-size: 12px; color: #94a3b8;">Sent with Endorse &middot; use-endorse.com</p>
   </div>`;
 
 const emailButton = (href: string, label: string) =>
@@ -392,7 +392,7 @@ export const remindPlanExpiry = onSchedule(
             <h2 style="color: #0f172a; margin: 0 0 12px;">Your ${planName} plan ends soon</h2>
             <p style="font-size: 15px; color: #475569;">Your 30 days of Endorse ${planName} end on <strong>${endsOn}</strong>.
             Renew to keep unlimited signing and sending. Nothing renews automatically, and you won't be charged unless you choose to renew.</p>
-            ${emailButton(`https://e-ndorse.online/payment?plan=${data.plan}`, `Renew ${planName}`)}`),
+            ${emailButton(`${APP_URL}/payment?plan=${data.plan}`, `Renew ${planName}`)}`),
         });
         await userDoc.ref.update({ planReminderSent: true });
       } catch (err) {
@@ -548,7 +548,7 @@ export const notifyAgreementSigned = onCall({ secrets: [gmailEmail, gmailPasswor
 // Signed documents are sealed with a SHA-256 hash of their signed content; anyone with
 // the hash can confirm the record on /verify/:hash.
 
-const VERIFY_URL = "https://www.e-ndorse.online/verify";
+const VERIFY_URL = `${APP_URL}/verify`;
 
 function requestContext(raw: any): { ip: string; userAgent: string } {
   const headers = raw?.headers || {};
