@@ -3,6 +3,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
 import { getTransporter, senderAddress } from "./mailer";
 import { isVerifiedAdmin } from "./admins";
+import { teamInviteEmail } from "./emails/teamInvite";
 import * as crypto from "crypto";
 import { defineSecret } from "firebase-functions/params";
 import axios from "axios";
@@ -1501,6 +1502,7 @@ export const inviteTeamMember = onCall({
   await consumeSendQuota(request.auth.uid);
 
   try {
+    const teamSnap = await db.collection('teams').doc(teamId).get();
     const token = crypto.randomBytes(32).toString('hex');
     
     await db.collection('invites').add({
@@ -1520,8 +1522,14 @@ export const inviteTeamMember = onCall({
     await transporter.sendMail({
       from: `"Endorse" <${senderAddress()}>`,
       to: inviteEmail,
-      subject: "You've been invited to join a team on Endorse",
-      html: `<p>You have been invited to join a team on Endorse.</p><p>Click the link below to accept the invitation:</p><a href="${inviteLink}">Join Team</a>`
+      ...teamInviteEmail({
+        inviterName: request.auth.token.name,
+        inviterEmail: request.auth.token.email,
+        teamName: teamSnap.data()?.name,
+        inviteeEmail: inviteEmail,
+        role,
+        inviteLink,
+      }),
     });
 
     return { success: true };
