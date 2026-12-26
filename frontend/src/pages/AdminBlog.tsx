@@ -12,8 +12,7 @@ import {
   orderBy,
   serverTimestamp 
 } from "firebase/firestore";
-import { storage } from "@/components/client";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { COVER_IMAGE, MAX_POST_BYTES, compressImage, isImageSrc } from "@/lib/blogImage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -82,23 +81,17 @@ const AdminBlog = () => {
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = ""; // lets the same file be chosen again
     if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      toast.error("Please upload an image file");
-      return;
-    }
 
     setUploadingImage(true);
     try {
-      const storageRef = ref(storage, `blog/${Date.now()}_${file.name}`);
-      await uploadBytes(storageRef, file);
-      const url = await getDownloadURL(storageRef);
-      setCurrentPost({ ...currentPost, image: url });
-      toast.success("Image uploaded successfully");
+      const image = await compressImage(file, COVER_IMAGE);
+      setCurrentPost((prev) => ({ ...prev, image }));
+      toast.success("Image added. Publish or update the post to save it.");
     } catch (error) {
-      console.error("Error uploading image:", error);
-      toast.error("Failed to upload image");
+      console.error("Error adding image:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to add image");
     } finally {
       setUploadingImage(false);
     }
@@ -108,6 +101,10 @@ const AdminBlog = () => {
     e.preventDefault();
     if (!currentPost.title || !currentPost.content) {
       toast.error("Please fill in title and content");
+      return;
+    }
+    if (new Blob([JSON.stringify(currentPost)]).size > MAX_POST_BYTES) {
+      toast.error("This post is too large to save. Remove one or two images and try again.");
       return;
     }
 
@@ -276,10 +273,10 @@ const AdminBlog = () => {
                     <div className="flex flex-col gap-4">
                       {currentPost.image ? (
                         <div className="relative w-full aspect-video rounded-lg overflow-hidden border bg-muted">
-                          {currentPost.image.startsWith('bg-') ? (
-                            <div className={`w-full h-full ${currentPost.image}`} />
-                          ) : (
+                          {isImageSrc(currentPost.image) ? (
                             <img src={currentPost.image} alt="Preview" className="w-full h-full object-cover" />
+                          ) : (
+                            <div className={`w-full h-full ${currentPost.image}`} />
                           )}
                           <Button 
                             type="button"

@@ -1,8 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import ReactQuill, { Quill } from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
-import { storage } from "@/components/client";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { INLINE_IMAGE, compressImage } from "@/lib/blogImage";
 import { toast } from "sonner";
 import "@/lib/editorFonts";
 
@@ -35,6 +34,8 @@ const RichTextEditor: React.FC<RichTextEditorProps> = ({ value, onChange, placeh
   const quillRef = useRef<ReactQuill>(null);
 
   const imageHandler = () => {
+    // Remember the cursor now: the file picker takes focus away from the editor.
+    const cursor = quillRef.current?.getEditor()?.getSelection()?.index;
     const input = document.createElement('input');
     input.setAttribute('type', 'file');
     input.setAttribute('accept', 'image/*');
@@ -44,22 +45,18 @@ const RichTextEditor: React.FC<RichTextEditorProps> = ({ value, onChange, placeh
       const file = input.files?.[0];
       if (!file) return;
 
-      const toastId = toast.loading("Uploading image...");
+      const toastId = toast.loading("Adding image...");
       try {
-        const storageRef = ref(storage, `blog_content/${Date.now()}_${file.name}`);
-        await uploadBytes(storageRef, file);
-        const url = await getDownloadURL(storageRef);
-        
+        const image = await compressImage(file, INLINE_IMAGE);
         const quill = quillRef.current?.getEditor();
-        const range = quill?.getSelection();
-        if (quill && range) {
-          quill.insertEmbed(range.index, 'image', url);
-          quill.setSelection(range.index + 1, 0);
-        }
-        toast.success("Image uploaded", { id: toastId });
+        if (!quill) throw new Error("The editor isn't ready. Please try again.");
+        const index = cursor ?? quill.getLength() - 1;
+        quill.insertEmbed(index, 'image', image, 'user');
+        quill.setSelection(index + 1, 0);
+        toast.success("Image added", { id: toastId });
       } catch (error) {
-        console.error("Error uploading image:", error);
-        toast.error("Failed to upload image", { id: toastId });
+        console.error("Error adding image:", error);
+        toast.error(error instanceof Error ? error.message : "Failed to add image", { id: toastId });
       }
     };
   };

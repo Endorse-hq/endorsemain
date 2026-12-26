@@ -9,6 +9,7 @@ import { ArrowLeft, Loader2, Share2 } from "lucide-react";
 
 import { toast } from "sonner";
 import "@/lib/editorFonts";
+import { isImageSrc } from "@/lib/blogImage";
 
 interface BlogPost {
   title: string;
@@ -109,7 +110,7 @@ const BlogPost = () => {
 
             {post.image && (
               <div className="w-full aspect-video rounded-2xl md:rounded-3xl overflow-hidden mb-8 md:mb-12 shadow-xl">
-                {post.image.startsWith('http') || post.image.startsWith('/') ? (
+                {isImageSrc(post.image) ? (
                   <img 
                     src={post.image} 
                     alt={post.title} 

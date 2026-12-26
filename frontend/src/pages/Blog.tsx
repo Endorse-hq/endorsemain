@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
+import { isImageSrc } from "@/lib/blogImage";
 import { NewsletterForm } from "@/components/NewsletterForm";
 import { toast } from "sonner";
 import { ArrowRight, Search, Share2, X } from "lucide-react";
@@ -125,7 +126,7 @@ const Blog = () => {
             <div className="mb-12 md:mb-20">
               <Link to={`/blog/${featured.slug || featured.id}`} className="group relative rounded-2xl bg-card border border-border overflow-hidden grid md:grid-cols-2 md:gap-8 hover:shadow-lg transition-all duration-500 block">
                 <div className="aspect-video md:aspect-auto bg-secondary/50 relative overflow-hidden">
-                   {featured.image?.startsWith('http') || featured.image?.startsWith('/') ? (
+                   {isImageSrc(featured.image) ? (
                      <img src={featured.image} alt={featured.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
                    ) : (
                      <div className={`w-full h-full ${featured.image || 'bg-primary/5'}`} />
@@ -162,7 +163,7 @@ const Blog = () => {
             {gridPosts.map((post) => (
               <Link key={post.id} to={`/blog/${post.slug || post.id}`} className="group flex flex-col h-full bg-card rounded-xl border border-border overflow-hidden hover:shadow-md transition-all duration-300">
                 <div className="aspect-[16/9] relative overflow-hidden bg-muted">
-                   {post.image?.startsWith('http') || post.image?.startsWith('/') ? (
+                   {isImageSrc(post.image) ? (
                      <img 
                        src={post.image} 
                        alt={post.title} 
