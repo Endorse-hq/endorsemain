@@ -6,7 +6,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 
 import { useAuth } from "@/components/AuthContext";
 import { PAID_PLANS, formatPrice } from "@/lib/plans";
-import { ChatWidget } from "@/components/ChatWidget";
+import { ChatWidget } from "@/components/chat/ChatWidget";
 import {
   UploadCloud,
   ShieldCheck,
