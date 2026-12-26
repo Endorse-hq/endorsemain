@@ -1,28 +1,82 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import ReactQuill, { Quill } from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
 import { INLINE_IMAGE, compressImage } from "@/lib/blogImage";
+import { pastedHtml } from "@/lib/blogPaste";
 import { toast } from "sonner";
 import "@/lib/editorFonts";
 
-// Register custom fonts
+// The matching .ql-font-* and .ql-size-* rules live in index.css, because published posts need them too.
+const FONTS: { value: string; label: string; css: string }[] = [
+  { value: 'arial', label: 'Arial', css: 'Arial, Helvetica, sans-serif' },
+  { value: 'courier-new', label: 'Courier New', css: "'Courier New', Courier, monospace" },
+  { value: 'georgia', label: 'Georgia', css: 'Georgia, serif' },
+  { value: 'inter', label: 'Inter', css: "'Inter', sans-serif" },
+  { value: 'playfair', label: 'Playfair Display', css: "'Playfair Display', serif" },
+  { value: 'jakarta', label: 'Plus Jakarta Sans', css: "'Plus Jakarta Sans', sans-serif" },
+  { value: 'times-new-roman', label: 'Times New Roman', css: "'Times New Roman', Times, serif" },
+  { value: 'verdana', label: 'Verdana', css: 'Verdana, Geneva, sans-serif' },
+];
+
 // Quill.import() is typed as `unknown` for format paths; 'formats/font' is a
 // ClassAttributor whose whitelist controls the allowed font values.
 const Font = Quill.import('formats/font') as { whitelist: string[] };
-Font.whitelist = [
-  'sans-serif', 
-  'serif', 
-  'monospace', 
-  'jakarta', 
-  'inter', 
-  'playfair', 
-  'georgia', 
-  'times-new-roman',
-  'arial',
-  'verdana',
-  'courier-new'
+// The last three are no longer offered, but older posts may use them.
+Font.whitelist = [...FONTS.map((f) => f.value), 'sans-serif', 'serif', 'monospace'];
+Quill.register('formats/font', Font as any, true);
+
+const insertImages = async (quill: any, index: number, files: File[]) => {
+  const toastId = toast.loading("Adding image...");
+  try {
+    for (const file of files) {
+      const image = await compressImage(file, INLINE_IMAGE);
+      quill.insertEmbed(index, 'image', image, 'user');
+      index += 1;
+    }
+    quill.setSelection(index, 0);
+    toast.success("Image added", { id: toastId });
+  } catch (error) {
+    console.error("Error adding image:", error);
+    toast.error(error instanceof Error ? error.message : "Failed to add image", { id: toastId });
+  }
+};
+
+const BaseClipboard = Quill.import('modules/clipboard') as any;
+
+/** Tidies pasted content and turns Markdown and drawn tables into real ones. */
+class BlogClipboard extends BaseClipboard {
+  onPaste(range: { index: number; length: number }, { html, text }: { html?: string; text?: string }) {
+    const formats = (this as any).quill.getFormat(range.index);
+    // A table cell holds a single line, so anything pasted into one goes in as plain text.
+    if (formats.table) return super.onPaste(range, { text: (text ?? "").trim().replace(/\s+/g, " ") });
+    if (formats['code-block']) return super.onPaste(range, { html, text });
+    return super.onPaste(range, { html: pastedHtml(html ?? "", text ?? "") ?? html, text });
+  }
+}
+Quill.register('modules/clipboard', BlogClipboard as any, true);
+
+const FORMATS = [
+  'header', 'font', 'size',
+  'bold', 'italic', 'underline', 'strike',
+  'color', 'background',
+  'list', 'indent', 'align', 'blockquote',
+  'link', 'image', 'video', 'code-block', 'table'
 ];
-Quill.register('formats/font', Font, true);
+
+const TABLE_ACTIONS = [
+  { label: 'Add row', run: 'insertRowBelow' },
+  { label: 'Add column', run: 'insertColumnRight' },
+  { label: 'Delete row', run: 'deleteRow' },
+  { label: 'Delete column', run: 'deleteColumn' },
+  { label: 'Delete table', run: 'deleteTable' },
+];
+
+const fontPickerCss = FONTS.map(({ value, label, css }) => `
+  .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="${value}"]::before,
+  .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="${value}"]::before {
+    content: '${label}';
+    font-family: ${css};
+  }`).join('');
 
 interface RichTextEditorProps {
   value: string;
@@ -32,169 +86,126 @@ interface RichTextEditorProps {
 
 const RichTextEditor: React.FC<RichTextEditorProps> = ({ value, onChange, placeholder }) => {
   const quillRef = useRef<ReactQuill>(null);
-
-  const imageHandler = () => {
-    // Remember the cursor now: the file picker takes focus away from the editor.
-    const cursor = quillRef.current?.getEditor()?.getSelection()?.index;
-    const input = document.createElement('input');
-    input.setAttribute('type', 'file');
-    input.setAttribute('accept', 'image/*');
-    input.click();
-
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-
-      const toastId = toast.loading("Adding image...");
-      try {
-        const image = await compressImage(file, INLINE_IMAGE);
-        const quill = quillRef.current?.getEditor();
-        if (!quill) throw new Error("The editor isn't ready. Please try again.");
-        const index = cursor ?? quill.getLength() - 1;
-        quill.insertEmbed(index, 'image', image, 'user');
-        quill.setSelection(index + 1, 0);
-        toast.success("Image added", { id: toastId });
-      } catch (error) {
-        console.error("Error adding image:", error);
-        toast.error(error instanceof Error ? error.message : "Failed to add image", { id: toastId });
-      }
-    };
-  };
+  const [inTable, setInTable] = useState(false);
 
   const modules = useMemo(() => ({
+    table: true,
     toolbar: {
       container: [
-        [{ 'header': [1, 2, 3, 4, 5, 6, false] }],
-        [{ 'font': Font.whitelist }],
-        ['bold', 'italic', 'underline', 'strike'],
-        [{ 'color': [] }, { 'background': [] }],
-        [{ 'list': 'ordered' }, { 'list': 'bullet' }],
-        [{ 'align': [] }],
-        ['link', 'image', 'video', 'code-block'],
+        [{ 'header': [1, 2, 3, 4, false] }, { 'font': [false, ...FONTS.map((f) => f.value)] }, { 'size': ['small', false, 'large', 'huge'] }],
+        ['bold', 'italic', 'underline', 'strike', { 'color': [] }, { 'background': [] }],
+        [{ 'list': 'bullet' }, { 'list': 'ordered' }, { 'align': [] }, 'blockquote'],
+        ['link', 'image', 'video', 'table', 'code-block'],
         ['clean']
       ],
       handlers: {
-        image: imageHandler
+        image() {
+          const quill = (this as any).quill;
+          // Remember the cursor now: the file picker takes focus away from the editor.
+          const index = quill.getSelection()?.index ?? quill.getLength() - 1;
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.accept = 'image/*';
+          input.onchange = () => {
+            if (input.files?.length) insertImages(quill, index, [input.files[0]]);
+          };
+          input.click();
+        },
+        table() {
+          const quill = (this as any).quill;
+          quill.focus();
+          if (quill.getFormat().table) {
+            toast.info("You're already in a table. Use the table buttons to add rows or columns.");
+            return;
+          }
+          quill.getModule('table').insertTable(3, 3);
+        }
+      }
+    },
+    uploader: {
+      mimetypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+      handler(range: { index: number }, files: File[]) {
+        insertImages((this as any).quill, range.index, files);
       }
     }
   }), []);
 
-  const formats = [
-    'header', 'font',
-    'bold', 'italic', 'underline', 'strike',
-    'color', 'background',
-    'list', 'bullet', 'align',
-    'link', 'image', 'video', 'code-block'
-  ];
+  const refreshInTable = useCallback(() => {
+    const quill = quillRef.current?.getEditor();
+    const range = quill?.getSelection();
+    // Losing focus (for example to a table button) keeps the last answer.
+    if (quill && range) setInTable(!!quill.getFormat(range).table);
+  }, []);
+
+  const runTableAction = (action: string) => {
+    const quill = quillRef.current?.getEditor();
+    if (!quill) return;
+    quill.focus();
+    (quill.getModule('table') as any)[action]();
+    refreshInTable();
+  };
 
   return (
     <div className="rich-text-editor">
       <style>{`
-        /* Font families */
-        .ql-font-jakarta { font-family: 'Plus Jakarta Sans', sans-serif; }
-        .ql-font-inter { font-family: 'Inter', sans-serif; }
-        .ql-font-playfair { font-family: 'Playfair Display', serif; }
-        .ql-font-georgia { font-family: Georgia, serif; }
-        .ql-font-times-new-roman { font-family: 'Times New Roman', Times, serif; }
-        .ql-font-arial { font-family: Arial, Helvetica, sans-serif; }
-        .ql-font-verdana { font-family: Verdana, Geneva, sans-serif; }
-        .ql-font-courier-new { font-family: 'Courier New', Courier, monospace; }
-
-        /* Toolbar picker labels */
+        .rich-text-editor .ql-snow .ql-picker.ql-font { width: 160px; }
         .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item::before {
-          content: 'Default';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="serif"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="serif"]::before {
-          content: 'Serif';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="monospace"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="monospace"]::before {
-          content: 'Monospace';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="jakarta"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="jakarta"]::before {
-          content: 'Jakarta';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="inter"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="inter"]::before {
-          content: 'Inter';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="playfair"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="playfair"]::before {
-          content: 'Playfair';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="georgia"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="georgia"]::before {
-          content: 'Georgia';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="times-new-roman"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="times-new-roman"]::before {
-          content: 'Times New Roman';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="arial"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="arial"]::before {
-          content: 'Arial';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="verdana"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="verdana"]::before {
-          content: 'Verdana';
-        }
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-label[data-value="courier-new"]::before,
-        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item[data-value="courier-new"]::before {
-          content: 'Courier New';
-        }
+        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-item::before { content: 'Site font'; }
+        ${fontPickerCss}
+        .rich-text-editor .ql-snow .ql-picker.ql-font .ql-picker-options,
+        .rich-text-editor .ql-snow .ql-picker.ql-header .ql-picker-options { max-height: 320px; overflow-y: auto; }
+        .rich-text-editor .ql-snow .ql-picker.ql-header { width: 110px; }
+        .rich-text-editor .ql-snow .ql-picker.ql-size { width: 86px; }
 
-        .rich-text-editor .ql-container {
+        .rich-text-editor .ql-container.ql-snow {
           min-height: 400px;
-          font-size: 20px;
-          border: none !important;
+          border: none;
           background: transparent;
-          font-family: 'Times New Roman', Times, serif;
+          font-family: inherit;
+          font-size: inherit;
         }
-        .rich-text-editor .ql-toolbar {
-          border: none !important;
-          border-bottom: 1px solid #e5e7eb !important;
+        .rich-text-editor .ql-toolbar.ql-snow {
+          border: 1px solid #e5e7eb;
+          border-radius: 12px;
           background: #ffffff;
           position: sticky;
           top: 64px;
-          z-index: 40;
-          padding: 12px 0 !important;
+          z-index: 30;
+          padding: 8px;
+          font-family: inherit;
         }
-        .rich-text-editor .ql-editor.ql-blank::before {
-          color: #b3b3b1;
-          font-style: normal;
-          left: 0;
-        }
-        .rich-text-editor .ql-editor {
-          line-height: 1.8;
-          padding: 1rem 0;
-          color: #242424;
-        }
-        .rich-text-editor .ql-editor p {
-          margin-bottom: 1em;
-        }
-        .rich-text-editor .ql-editor h1, 
-        .rich-text-editor .ql-editor h2 {
-          font-family: 'Plus Jakarta Sans', sans-serif;
-          font-weight: 700;
-          margin-top: 1.5em;
-          margin-bottom: 0.5em;
-        }
+        .rich-text-editor .ql-toolbar.ql-snow .ql-formats { margin: 2px 10px 2px 0; }
+        .rich-text-editor .ql-editor.ql-blank::before { color: #b3b3b1; font-style: normal; left: 0; }
+        .rich-text-editor .ql-editor { line-height: inherit; padding: 1.5rem 0; overflow-y: visible; }
       `}</style>
       <ReactQuill
         ref={quillRef}
         theme="snow"
         value={value}
-        onChange={onChange}
+        onChange={(html) => { onChange(html); refreshInTable(); }}
+        onChangeSelection={refreshInTable}
         modules={modules}
-        formats={formats}
+        formats={FORMATS}
         placeholder={placeholder}
       />
+      {inTable && (
+        <div role="toolbar" aria-label="Table" className="not-prose sticky bottom-4 z-30 mx-auto flex w-fit max-w-full flex-wrap justify-center gap-1 rounded-xl border bg-white p-1.5 shadow-lg">
+          {TABLE_ACTIONS.map(({ label, run }) => (
+            <button
+              key={run}
+              type="button"
+              // Keeps the cursor in the table while the button is clicked.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => runTableAction(run)}
+              className={`rounded-lg px-3 py-2 text-sm font-medium ${run.startsWith('delete') ? 'text-red-600 hover:bg-red-50' : 'text-[#0A66C2] hover:bg-[#0A66C2]/5'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
-
 
 export default RichTextEditor;

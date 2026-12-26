@@ -290,6 +290,41 @@
 .ql-font-verdana { font-family: Verdana, Geneva, sans-serif; }
 .ql-font-courier-new { font-family: 'Courier New', Courier, monospace; }
 
+.ql-font-serif { font-family: Georgia, 'Times New Roman', serif; }
+.ql-font-sans-serif { font-family: Arial, Helvetica, sans-serif; }
+.ql-font-monospace { font-family: 'Courier New', Courier, monospace; }
+
+/* Formatting the blog editor saves as classes. Published posts don't load the editor's own styles. */
+.prose .ql-size-small { font-size: 0.75em; }
+.prose .ql-size-large { font-size: 1.5em; line-height: 1.4; }
+.prose .ql-size-huge { font-size: 2.5em; line-height: 1.2; }
+.prose .ql-align-center { text-align: center; }
+.prose .ql-align-right { text-align: right; }
+.prose .ql-align-justify { text-align: justify; }
+
+/* Blog tables: scroll sideways on phones instead of squashing the page. */
+.prose table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border: 0 !important;
+  border-collapse: collapse;
+  font-size: 0.875em;
+  line-height: 1.5;
+}
+.prose table td,
+.prose table th {
+  min-width: 7rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid hsl(var(--border));
+  text-align: left;
+  vertical-align: top;
+}
+.prose table tr:first-child td,
+.prose table th {
+  background: hsl(var(--secondary) / 0.6);
+}
+
 /* Responsive Content Styles */
 .ql-editor img, 
 .prose img {
