@@ -4,6 +4,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight, Minus, Plus, Trash2 } from "lucide-react";
+import { PAGE_UNITS, type SigningLine, inkOf, lineAt, linesOfPage, sitOnLine, textFieldWidth } from "@/lib/signingLines";
 import "react-pdf/dist/esm/Page/AnnotationLayer.css";
 import "react-pdf/dist/esm/Page/TextLayer.css";
 
@@ -19,7 +20,11 @@ export interface PlacedItem {
   page: number;
   scale: number;
   data: string;
+  /** Just created and waiting in the middle of the page: the next click moves it into place. */
+  pending?: boolean;
 }
+
+const isImage = (type: PlacedItem["type"]) => ["signature", "initials", "stamp"].includes(type);
 
 export interface CommentPin {
   id: string;
@@ -109,6 +114,44 @@ export const PDFViewer = ({
   const displayScale = pageWidth / 800;
   const lastPlacementTime = useRef<number>(0);
 
+  // Blank lines on this page that a field can sit on.
+  const [lines, setLines] = useState<SigningLine[]>([]);
+  const linesFor = useRef(0); // ignores results for a page the user has already left
+  useEffect(() => {
+    setLines([]);
+    return () => { linesFor.current++; };
+  }, [file, currentPage]);
+  const findLines = async (pdfPage: Parameters<typeof linesOfPage>[0]) => {
+    const request = ++linesFor.current;
+    try {
+      const found = await linesOfPage(pdfPage);
+      if (request === linesFor.current) setLines(found);
+    } catch (err) {
+      console.warn("Could not look for signing lines:", err);
+    }
+  };
+  const pendingItem = placedItems.find((item) => item.pending);
+
+  /** Position on the page for a field dropped at x/y (percent): on the line there, or null if there is none. */
+  const snapToLine = async (
+    item: Pick<PlacedItem, "type" | "data" | "scale">,
+    x: number,
+    y: number,
+    rect: { width: number; height: number },
+    dragged = false
+  ) => {
+    const pageHeight = (rect.height / rect.width) * PAGE_UNITS;
+    const ux = (x / 100) * PAGE_UNITS;
+    const uy = (y / 100) * pageHeight;
+    const ink = isImage(item.type) ? await inkOf(item.data) : null;
+    // A dragged field counts as "on" a line when its middle or its bottom edge is near it.
+    const reach = ink ? (ink.bottom - 0.5) * ink.height * item.scale + 14 : 18;
+    const line = dragged ? lineAt(lines, ux, uy, reach, 10) : lineAt(lines, ux, uy);
+    if (!line) return null;
+    const pos = sitOnLine(line, ux, ink ? { ink } : { text: item.data }, item.scale);
+    return { x: (pos.x / PAGE_UNITS) * 100, y: (pos.y / pageHeight) * 100, scale: pos.scale };
+  };
+
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
     onDocumentLoad?.(numPages);
@@ -125,7 +168,7 @@ export const PDFViewer = ({
     [query]
   );
 
-  const handlePageClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+  const handlePageClick = async (e: React.MouseEvent<HTMLDivElement>) => {
     if (draggingId) return; // Ignore click if we were dragging
 
     // Only respond to clicks directly on the container element itself, not bubbled events
@@ -146,22 +189,25 @@ export const PDFViewer = ({
       return;
     }
 
-    if (!activeStamp) return;
+    if (!activeStamp && !pendingItem) return;
 
     // Debounce: prevent duplicate placements from rapid clicks
     const now = Date.now();
     if (now - lastPlacementTime.current < 500) return;
     lastPlacementTime.current = now;
 
-    onItemPlace({
-      type: activeStamp.type,
-      data: activeStamp.data,
-      x,
-      y,
-      page: currentPage,
-      scale: 1,
-    });
-  }, [draggingId, selectedItemId, activeStamp, currentPage, onItemPlace, commentMode, onCommentPlace]);
+    if (pendingItem) {
+      const spot = (await snapToLine(pendingItem, x, y, rect)) ?? { x, y };
+      onItemUpdate(pendingItem.id, { ...spot, page: currentPage, pending: false });
+      return;
+    }
+    const field = { type: activeStamp!.type, data: activeStamp!.data, scale: 1 };
+    const spot = (await snapToLine(field, x, y, rect)) ?? { x, y };
+    onItemPlace({ ...field, page: currentPage, ...spot });
+  };
+
+  // Where the drag began, so the field moves with the pointer instead of jumping under it.
+  const drag = useRef<{ startX: number; startY: number; itemX: number; itemY: number; x: number; y: number; moved: boolean } | null>(null);
 
   // Pointer events so fields can be dragged with a finger as well as a mouse.
   const handleDragStart = (e: React.PointerEvent, id: string) => {
@@ -170,22 +216,37 @@ export const PDFViewer = ({
     // Touch pointers are captured by the item; release so moves reach the page container.
     const target = e.target as Element;
     if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId);
+    const item = placedItems.find((i) => i.id === id);
+    if (item) drag.current = { startX: e.clientX, startY: e.clientY, itemX: item.x, itemY: item.y, x: item.x, y: item.y, moved: false };
     setDraggingId(id);
     setSelectedItemId(id);
   };
 
   const handleDrag = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!draggingId) return;
+    const d = drag.current;
+    if (!draggingId || !d) return;
+    // A click that wobbles slightly only selects the field.
+    if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) return;
+    d.moved = true;
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+    const x = Math.max(0, Math.min(100, d.itemX + ((e.clientX - d.startX) / rect.width) * 100));
+    const y = Math.max(0, Math.min(100, d.itemY + ((e.clientY - d.startY) / rect.height) * 100));
+    d.x = x;
+    d.y = y;
 
     onItemUpdate(draggingId, { x, y });
   };
 
-  const handleDragEnd = () => {
+  const handleDragEnd = async () => {
+    const d = drag.current;
+    const item = placedItems.find((i) => i.id === draggingId);
+    const rect = containerRef.current?.getBoundingClientRect();
+    drag.current = null;
     setDraggingId(null);
+    if (!d?.moved || !item || !rect) return;
+    const spot = await snapToLine(item, d.x, d.y, rect, true);
+    if (spot || item.pending) onItemUpdate(item.id, { ...spot, pending: false });
   };
 
   const renderPlacedItems = () => {
@@ -261,7 +322,7 @@ export const PDFViewer = ({
               </div>
             )}
 
-            {["signature", "initials", "stamp"].includes(item.type) ? (
+            {isImage(item.type) ? (
               <img
                 src={item.data}
                 alt={item.type}
@@ -285,8 +346,9 @@ export const PDFViewer = ({
                   type="text"
                   value={item.data}
                   onChange={(e) => onItemUpdate(item.id, { data: e.target.value })}
-                  className="bg-transparent border-none outline-none w-full h-full text-slate-900 placeholder:text-slate-400 font-serif"
-                  style={{ fontSize: `${Math.max(10, 16 * displayScale)}px`, fontFamily: '"Times New Roman", Times, Georgia, serif', minWidth: `${Math.max(48, item.data.length * 9 * Math.max(displayScale, 0.625))}px` }}
+                  size={1}
+                  className="bg-transparent border-none outline-none h-full text-slate-900 placeholder:text-slate-400 font-serif"
+                  style={{ fontSize: `${Math.max(10, 16 * displayScale)}px`, fontFamily: '"Times New Roman", Times, Georgia, serif', width: `${textFieldWidth(item.data) * Math.max(displayScale, 0.625)}px` }}
                   onPointerDown={(e) => {
                     if (isSelected) e.stopPropagation();
                   }}
@@ -331,7 +393,7 @@ export const PDFViewer = ({
       <div
         ref={containerRef}
         className="pdf-page relative mx-auto w-fit border border-border bg-white shadow-xl rounded-sm overflow-hidden"
-        style={{ cursor: commentMode || activeStamp ? "crosshair" : "default" }}
+        style={{ cursor: commentMode || activeStamp || pendingItem ? "crosshair" : "default" }}
         onClick={handlePageClick}
         onPointerMove={handleDrag}
         onPointerUp={handleDragEnd}
@@ -344,9 +406,25 @@ export const PDFViewer = ({
             renderTextLayer={!!query}
             customTextRenderer={query ? textRenderer : undefined}
             renderAnnotationLayer={false}
+            onLoadSuccess={findLines}
             className="shadow-sm"
           />
         </Document>
+
+        {/* Shows where a field will sit while one is being placed */}
+        {!commentMode && (activeStamp || pendingItem || draggingId) && lines.map((line) => (
+          <div
+            key={`${line.x0}-${line.y}`}
+            data-signing-line
+            className="pointer-events-none absolute rounded-t-sm border-b-2 border-[#0A66C2] bg-[#FFC83D]/25"
+            style={{
+              left: `${(line.x0 / PAGE_UNITS) * 100}%`,
+              width: `${((line.x1 - line.x0) / PAGE_UNITS) * 100}%`,
+              height: `${20 * displayScale}px`,
+              top: `calc(${line.y * displayScale}px - ${20 * displayScale}px)`,
+            }}
+          />
+        ))}
 
         {renderPlacedItems()}
 
@@ -395,7 +473,7 @@ export const PDFViewer = ({
       )}
       {!commentMode && activeStamp && (
         <p className="mt-4 text-sm text-primary font-medium bg-primary/10 px-4 py-2 rounded-full">
-          Tap or click the page to place {activeStamp.type}
+          {lines.length > 0 ? "Tap or click a highlighted line, or anywhere on the page," : "Tap or click the page"} to place {activeStamp.type}
         </p>
       )}
     </div>

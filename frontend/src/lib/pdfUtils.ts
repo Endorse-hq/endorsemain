@@ -1,3 +1,4 @@
+import { textFieldWidth } from "./signingLines";
 import { PDFDocument, PDFFont, rgb, StandardFonts } from 'pdf-lib';
 
 interface SignaturePosition {
@@ -98,12 +99,14 @@ export const embedItemsInPDF = async (
         }
       }
     } else {
-      const fontSize = 16 * (item.scale || 1);
+      // The viewer draws 16px text on an 800px-wide page, starting at the left of the field.
+      const unit = (width / 800) * (item.scale || 1);
+      const fontSize = 16 * unit;
       const text = toEncodable(helveticaFont, item.data);
       if (!text) continue;
       page.drawText(text, {
-        x: xPos - ((text.length * fontSize * 0.5) / 2),
-        y: yPos - (fontSize / 2),
+        x: xPos - (textFieldWidth(item.data) / 2) * unit,
+        y: yPos - 5 * unit,
         size: fontSize,
         font: helveticaFont,
         color: rgb(0.12, 0.16, 0.23), // match #1e293b approx
