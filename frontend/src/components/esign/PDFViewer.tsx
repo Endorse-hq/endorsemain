@@ -4,7 +4,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight, Minus, Plus, Trash2 } from "lucide-react";
-import { PAGE_UNITS, type SigningLine, inkOf, lineAt, linesOfPage, sitOnLine, textFieldWidth } from "@/lib/signingLines";
+import { PAGE_UNITS, type SigningLine, findSigningSpot, inkOf, lineAt, linesOfPage, sitOnLine, textFieldWidth } from "@/lib/signingLines";
 import "react-pdf/dist/esm/Page/AnnotationLayer.css";
 import "react-pdf/dist/esm/Page/TextLayer.css";
 
@@ -20,7 +20,7 @@ export interface PlacedItem {
   page: number;
   scale: number;
   data: string;
-  /** Just created and waiting in the middle of the page: the next click moves it into place. */
+  /** Just created: the viewer moves it to the signing line, and the next click can still move it. */
   pending?: boolean;
 }
 
@@ -130,7 +130,57 @@ export const PDFViewer = ({
       console.warn("Could not look for signing lines:", err);
     }
   };
-  const pendingItem = placedItems.find((item) => item.pending);
+  const pendingItem = placedItems.filter((item) => item.pending).pop();
+  // Callers add new signatures at 50/50; anything else has already been moved to a line.
+  const isUnplaced = (item: PlacedItem) => !!item.pending && item.x === 50 && item.y === 50;
+
+  // Take a new signature straight to the line it belongs on.
+  const [pdf, setPdf] = useState<Awaited<ReturnType<typeof pdfjs.getDocument>["promise"]> | null>(null);
+  const searched = useRef(new Set<string>());
+  const [searchingId, setSearchingId] = useState<string | null>(null);
+  const unplacedId = pendingItem && isUnplaced(pendingItem) ? pendingItem.id : null;
+  const latest = useRef({ placedItems, onItemUpdate, setCurrentPage, file });
+  latest.current = { placedItems, onItemUpdate, setCurrentPage, file };
+  useEffect(() => {
+    if (!pdf || !unplacedId || searched.current.has(unplacedId)) return;
+    searched.current.add(unplacedId);
+    const item = latest.current.placedItems.find((i) => i.id === unplacedId);
+    if (!item || (item.type !== "signature" && item.type !== "initials")) return;
+    const kind = item.type;
+    const startedWith = latest.current.file;
+    const land = async () => {
+      setSearchingId(unplacedId);
+      try {
+        const others = latest.current.placedItems.filter((i) => i.id !== unplacedId);
+        const spot = await findSigningSpot(pdf, kind, item.page, others);
+        const ink = await inkOf(item.data);
+        // Leave it alone if the user moved or deleted it, or opened another file, in the meantime.
+        const now = latest.current.placedItems.find((i) => i.id === unplacedId);
+        if (!spot || !now || !isUnplaced(now) || latest.current.file !== startedWith) return;
+        const pos = sitOnLine(spot.line, (spot.line.x0 + spot.line.x1) / 2, { ink }, now.scale);
+        latest.current.onItemUpdate(unplacedId, {
+          page: spot.page,
+          x: (pos.x / PAGE_UNITS) * 100,
+          y: (pos.y / spot.pageHeight) * 100,
+          scale: pos.scale,
+        });
+        latest.current.setCurrentPage(spot.page);
+        others.filter((i) => i.pending).forEach((i) => latest.current.onItemUpdate(i.id, { pending: false }));
+      } catch (err) {
+        console.warn("Could not look for the place to sign:", err);
+      } finally {
+        setSearchingId((id) => (id === unplacedId ? null : id));
+      }
+    };
+    land();
+  }, [pdf, unplacedId]);
+  // Bring the line into view once the signature is on it.
+  const landedKey = pendingItem && !isUnplaced(pendingItem) && pendingItem.page === currentPage ? pendingItem.id : null;
+  useEffect(() => {
+    if (landedKey && searched.current.has(landedKey)) {
+      containerRef.current?.querySelector(`[data-item="${CSS.escape(landedKey)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, [landedKey]);
 
   /** Position on the page for a field dropped at x/y (percent): on the line there, or null if there is none. */
   const snapToLine = async (
@@ -152,7 +202,9 @@ export const PDFViewer = ({
     return { x: (pos.x / PAGE_UNITS) * 100, y: (pos.y / pageHeight) * 100, scale: pos.scale };
   };
 
-  const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
+  const onDocumentLoadSuccess = (loaded: NonNullable<typeof pdf>) => {
+    const { numPages } = loaded;
+    setPdf(loaded);
     setNumPages(numPages);
     onDocumentLoad?.(numPages);
   };
@@ -196,8 +248,14 @@ export const PDFViewer = ({
     if (now - lastPlacementTime.current < 500) return;
     lastPlacementTime.current = now;
 
-    if (pendingItem) {
-      const spot = (await snapToLine(pendingItem, x, y, rect)) ?? { x, y };
+    // With another tool picked (such as Date), the click is for that field, not the new signature.
+    if (pendingItem && activeStamp && activeStamp.data !== pendingItem.data) {
+      onItemUpdate(pendingItem.id, { pending: false });
+    } else if (pendingItem) {
+      const onLine = await snapToLine(pendingItem, x, y, rect);
+      // Already on a line and no tool picked: a stray click on blank paper shouldn't move it.
+      if (!onLine && !activeStamp && !isUnplaced(pendingItem)) return;
+      const spot = onLine ?? { x, y };
       onItemUpdate(pendingItem.id, { ...spot, page: currentPage, pending: false });
       return;
     }
@@ -261,7 +319,8 @@ export const PDFViewer = ({
         return (
           <div
             key={item.id}
-            className={`absolute cursor-move select-none ${isSelected ? "ring-2 ring-primary ring-offset-2 rounded" : ""}`}
+            data-item={item.id}
+            className={`absolute cursor-move select-none ${searchingId === item.id ? "invisible" : ""} ${isSelected ? "ring-2 ring-primary ring-offset-2 rounded" : ""}`}
             style={{
               left: `${item.x}%`,
               top: `${item.y}%`,

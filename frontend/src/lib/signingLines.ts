@@ -1,4 +1,4 @@
-import type { PDFPageProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 
 /**
  * Finds the blank lines people sign on (____, ----, ...., or a drawn rule) by looking at the
@@ -177,4 +177,92 @@ export const sitOnLine = (line: SigningLine, near: number, field: { ink: InkBox 
     y: line.y - 1 - (ink.bottom - 0.5) * ink.height * scale,
     scale,
   };
+};
+
+/** A piece of text on the page, in units. y is its baseline. */
+interface Label { text: string; x0: number; x1: number; y: number }
+
+const labelsOfPage = async (page: PDFPageProxy): Promise<Label[]> => {
+  const viewport = page.getViewport({ scale: PAGE_UNITS / page.getViewport({ scale: 1 }).width });
+  const labels: Label[] = [];
+  for (const item of (await page.getTextContent()).items) {
+    if (!("str" in item) || !item.str.trim()) continue;
+    const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+    const perChar = (item.width * viewport.scale) / item.str.length;
+    // "Name: ______ Date: ______" is often one piece of text, so split it at the blanks.
+    for (const part of item.str.matchAll(/(?:(?![_.…-]{3}|\s{3}|(?:[_-]\s){3}).)+/g)) {
+      const lead = part[0].match(/^[\s_.…-]*/)![0].length; // the last dots or dashes of a blank
+      const text = part[0].slice(lead).trim();
+      if (/[a-z0-9]/i.test(text)) labels.push({ text, x0: x + (part.index + lead) * perChar, x1: x + (part.index + part[0].length) * perChar, y });
+    }
+  }
+  return labels;
+};
+
+type Purpose = "signature" | "initials" | "other" | null;
+
+const purposeOf = (text: string): Purpose => {
+  if (/\binitials?\b/i.test(text)) return "initials";
+  if (/^\W*(date|name|print|title)\b/i.test(text) || /\bdate\b/i.test(text)) return "other";
+  if (/\bsignature|\bsign here/i.test(text)) return "signature";
+  if (/\b(name|title|position|address|e-?mail|phone|tel|company|place|amount|witness)\b/i.test(text)) return "other";
+  if (/\bsign(ed|ing|er|atory)?\b/i.test(text) || /^\W*(by|x)\W*$/i.test(text)) return "signature";
+  return null;
+};
+
+/** What a line is for, from the words before it, else under it, else just above it. */
+const purposeOfLine = (line: SigningLine, labels: Label[]): Purpose => {
+  const mid = (l: Label) => (l.x0 + l.x1) / 2;
+  const sameRow = labels.filter((l) => Math.abs(l.y - line.y) < 12);
+  // "Signature ........ 5" in a table of contents is not a place to sign.
+  if (sameRow.some((l) => /^\d+$/.test(l.text) && l.x0 > line.x1 - 15 && l.x0 < line.x1 + 40)) return "other";
+  const before = sameRow.filter((l) => mid(l) < line.x0 && line.x0 - l.x1 < 120).sort((a, b) => b.x1 - a.x1)[0];
+  const overlapping = labels.filter((l) => l.x0 < line.x1 && l.x1 > line.x0 && l.x1 - l.x0 < 400);
+  const under = overlapping.filter((l) => l.y > line.y + 5 && l.y < line.y + 30).sort((a, b) => a.y - b.y)[0];
+  const over = overlapping.filter((l) => l.y < line.y - 12 && l.y > line.y - 60).sort((a, b) => b.y - a.y)[0];
+  for (const label of [before, under, over]) {
+    const purpose = label && purposeOf(label.text);
+    if (purpose) return purpose;
+  }
+  return null;
+};
+
+export interface TakenSpot { page: number; x: number; y: number }
+
+/**
+ * Finds the first free line meant for a signature (or initials): on the page being viewed, else
+ * working back from the last page, where agreements are usually signed. Returns null rather than
+ * guess when nothing says "sign", unless the page has just one blank line.
+ */
+export const findSigningSpot = async (
+  pdf: PDFDocumentProxy,
+  kind: "signature" | "initials",
+  currentPage: number,
+  /** Fields already on the document, in percent. */
+  taken: TakenSpot[]
+): Promise<{ page: number; line: SigningLine; pageHeight: number } | null> => {
+  const others = Array.from({ length: pdf.numPages }, (_, i) => pdf.numPages - i).filter((n) => n !== currentPage);
+  const wanted = kind === "initials" ? /initial/i : /sign|\bby\b|\bx\b/i;
+  let onlyLine: { page: number; line: SigningLine; pageHeight: number } | null = null;
+
+  for (const number of [currentPage, ...others]) {
+    const page = await pdf.getPage(number);
+    const labels = await labelsOfPage(page);
+    // Reading the words is quick; only pages that mention signing are worth drawing.
+    if (number !== currentPage && !labels.some((l) => wanted.test(l.text))) continue;
+    const size = page.getViewport({ scale: 1 });
+    const pageHeight = (size.height / size.width) * PAGE_UNITS;
+    const lines = (await linesOfPage(page)).sort((a, b) => (Math.abs(a.y - b.y) < 8 ? a.x0 - b.x0 : a.y - b.y));
+    const free = lines.filter((line) => !taken.some((t) => {
+      const x = (t.x / 100) * PAGE_UNITS;
+      const y = (t.y / 100) * pageHeight;
+      return t.page === number && x > line.x0 && x < line.x1 && y > line.y - 45 && y < line.y + 8;
+    }));
+    const line = free.find((l) => purposeOfLine(l, labels) === kind);
+    if (line) return { page: number, line, pageHeight };
+    if (number === currentPage && kind === "signature" && lines.length === 1 && free.length === 1 && !purposeOfLine(free[0], labels)) {
+      onlyLine = { page: number, line: free[0], pageHeight };
+    }
+  }
+  return onlyLine;
 };

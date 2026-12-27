@@ -156,7 +156,7 @@ const SignDocument = () => {
     } else {
       setSignature(signatureData);
     }
-    // Put it on the page straight away so the user sees it; the next click moves it into place.
+    // Put it on the page straight away so the user sees it; the viewer takes it to the signing line.
     setPlacedItems(prev => [...prev, {
       id: Math.random().toString(36).substring(7),
       type: isInitials ? "initials" : "signature",
@@ -169,8 +169,8 @@ const SignDocument = () => {
     }]);
     toast.success(
       isInitials
-        ? 'Initials ready. Click the line where they should go.'
-        : 'Signature ready. Click the line where it should go.'
+        ? 'Initials added. To move them, click the right line or drag them.'
+        : 'Signature added. To move it, click the right line or drag it.'
     );
     setShowSignatureModal(null);
   };
