@@ -51,10 +51,11 @@ export const formatDate = (ts: any) =>
 export const formatDateTime = (ts: any) =>
   ts?.toDate ? ts.toDate().toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
 
-/** Live lists of what the user has sent, and what is waiting for their own signature. */
+/** Live lists of what the user has sent, what is waiting for their own signature, and what they have signed. */
 export const useSignatureDocuments = (email?: string | null) => {
   const [sent, setSent] = useState<SignatureRecord[]>([]);
   const [received, setReceived] = useState<SignatureRecord[]>([]);
+  const [signedByMe, setSignedByMe] = useState<SignatureRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -84,12 +85,9 @@ export const useSignatureDocuments = (email?: string | null) => {
     const unsubReceived = onSnapshot(
       query(collection(db, 'documents'), where('recipientEmail', '==', lower)),
       (snap) => {
-        setReceived(
-          snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }) as SignatureRecord)
-            .filter((d) => !isSigned(d))
-            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
-        );
+        const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as SignatureRecord);
+        setReceived(all.filter((d) => !isSigned(d)).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)));
+        setSignedByMe(all.filter(isSigned).sort((a, b) => toMillis(b.signedAt) - toMillis(a.signedAt)));
       },
       (err) => console.warn('Failed to load documents awaiting signature:', err)
     );
@@ -100,7 +98,7 @@ export const useSignatureDocuments = (email?: string | null) => {
     };
   }, [email]);
 
-  return { sent, received, loading };
+  return { sent, received, signedByMe, loading };
 };
 
 export const sendReminder = async (r: SignatureRecord) => {

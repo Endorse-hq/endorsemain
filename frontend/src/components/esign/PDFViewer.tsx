@@ -54,6 +54,8 @@ interface PDFViewerProps {
   /** When true, a click on the page places a comment instead of a field. */
   commentMode?: boolean;
   onCommentPlace?: (pos: { page: number; x: number; y: number }) => void;
+  /** Just for looking at: no hints about placing fields. */
+  readOnly?: boolean;
 }
 
 // Font data for PDFs that use the standard 14 fonts (Helvetica, Times…) without embedding them,
@@ -88,6 +90,7 @@ export const PDFViewer = ({
   onCommentClick,
   commentMode = false,
   onCommentPlace,
+  readOnly = false,
 }: PDFViewerProps) => {
   const [numPages, setNumPages] = useState<number>(0);
   const [internalPage, setInternalPage] = useState(1);
@@ -525,7 +528,7 @@ export const PDFViewer = ({
           Click the page where you want to leave a comment
         </p>
       )}
-      {!commentMode && !activeStamp && placedItems.length === 0 && (
+      {!readOnly && !commentMode && !activeStamp && placedItems.length === 0 && (
         <p className="mt-4 text-sm text-muted-foreground bg-muted/50 px-4 py-2 rounded-full">
           Pick a field, then tap or click the page to place it
         </p>

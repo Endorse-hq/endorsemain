@@ -32,6 +32,8 @@ const WhatsAppVerify = () => {
   const [loadError, setLoadError] = useState("");
   const [canRetry, setCanRetry] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The document is already signed and the signer wants to look at it again.
+  const [wantsToView, setWantsToView] = useState(false);
   const [loading, setLoading] = useState(true);
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -228,14 +230,23 @@ const WhatsAppVerify = () => {
     );
   }
 
-  if (info.status !== "pending") {
+  if (info.status !== "pending" && !wantsToView) {
     return shell(
       <div className="flex max-w-sm flex-col items-center gap-3 text-center">
         <CheckCircle2 className="h-10 w-10 text-emerald-600" />
         <h1 className="text-lg font-semibold text-slate-900">Already signed</h1>
         <p className="text-sm text-slate-600">
-          <span className="font-medium">{info.name}</span> has already been signed. Nothing else to do here.
+          <span className="font-medium">{info.name}</span> has already been signed. To view it, confirm it's you with a code sent to {info.maskedPhone}.
         </p>
+        <Button
+          onClick={() => {
+            setWantsToView(true);
+            sendOtp();
+          }}
+          className="min-h-[44px] bg-[#0A66C2] px-6 text-sm text-white hover:bg-[#08519c]"
+        >
+          View signed document
+        </Button>
       </div>
     );
   }

@@ -336,6 +336,17 @@ const Dashboard = () => {
     return () => clearTimeout(timer);
   }, [placedItems, draftId]);
 
+  // "Edit a copy" on a sent document saves a draft and links here with ?draft=<id>.
+  const draftParam = searchParams.get('draft');
+  useEffect(() => {
+    const draft = draftParam && drafts.find((d) => d.id === draftParam);
+    if (!draft) return;
+    navigate('/dashboard', { replace: true });
+    openDraft(draft);
+    // openDraft changes on every render; the link only needs handling once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftParam, drafts]);
+
   /** The document is finished (downloaded or sent), so it's no longer a draft. */
   const finishDraft = () => {
     const id = draftIdRef.current;

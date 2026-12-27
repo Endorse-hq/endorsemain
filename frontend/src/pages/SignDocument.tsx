@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { doc, updateDoc, serverTimestamp, getDoc } from 'firebase/firestore';
+import { doc, updateDoc, serverTimestamp, getDoc, Timestamp } from 'firebase/firestore';
 import { db, functions } from '@/components/client';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
@@ -11,6 +11,9 @@ import { sanitizeHtml, signingDocumentId } from '@/components/agreements/signing
 import { DocumentTools } from '@/components/esign/DocumentTools';
 import { useViewerState, useDocumentComments } from '@/components/esign/viewerTools';
 
+import { SignedDocumentView } from '@/components/agreements/SignedDocumentView';
+import { contactOf, displayName, formatDateTime } from '@/components/agreements/documentTracking';
+import { downloadSignedDocument } from '@/lib/signedDocument';
 import { useAuth } from '@/components/AuthContext';
 import { getAuth } from 'firebase/auth';
 
@@ -42,6 +45,9 @@ const SignDocument = () => {
   const [showSignatureModal, setShowSignatureModal] = useState<"signature" | "initials" | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  // The finished document, view only.
+  const [isViewing, setIsViewing] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   // Phones: hide the bottom bar while typing, so it never sits over the field being edited.
   const [isTyping, setIsTyping] = useState(false);
 
@@ -100,7 +106,7 @@ const SignDocument = () => {
           }
 
           if (data.status === 'completed' || data.status === 'signed') {
-            setIsSuccess(true);
+            setIsViewing(true);
             setLoading(false);
             return;
           }
@@ -227,6 +233,13 @@ const SignDocument = () => {
         console.warn("Cloud function email notification notice:", notifyErr);
       }
 
+      setDocumentData((prev: any) => ({
+        ...prev,
+        status: 'signed',
+        signature_data: signaturePayload,
+        signature_positions: placedItems,
+        signedAt: Timestamp.now(),
+      }));
       setIsSuccess(true);
       toast.success("Signed! The sender has been notified.");
     } catch (error) {
@@ -241,6 +254,55 @@ const SignDocument = () => {
 
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-[#0A66C2]" /></div>;
 
+  if (isViewing) {
+    const record = { ...documentData, id };
+    const signedAt = formatDateTime(record.signedAt);
+    const handleDownload = async () => {
+      setIsDownloading(true);
+      try {
+        await downloadSignedDocument(record, `${displayName(record)} (${contactOf(record)})`);
+      } catch (err) {
+        console.error('Could not download the signed document:', err);
+        toast.error('Could not download the document. Please try again.');
+      } finally {
+        setIsDownloading(false);
+      }
+    };
+    return (
+      <div className="min-h-screen bg-[#f3f4f6]">
+        <header className="sticky top-0 z-50 flex min-h-14 items-center justify-between gap-3 bg-[#0A66C2] px-3 py-2 shadow-md sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 shrink-0 items-center rounded-lg bg-white px-2 shadow-sm"><Logo className="h-7" /></span>
+            <span className="truncate text-sm font-medium text-white">{record.name}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button onClick={handleDownload} disabled={isDownloading} className="flex min-h-[40px] items-center gap-2 rounded-full bg-[#FFC83D] px-4 text-sm font-bold text-slate-950 hover:bg-[#e6b435] disabled:opacity-60">
+              {isDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Download
+            </button>
+            {user?.email && (
+              <button onClick={() => navigate('/dashboard')} className="hidden min-h-[40px] rounded-full border border-white/70 px-4 text-sm font-semibold text-white hover:bg-white/10 sm:block">
+                Dashboard
+              </button>
+            )}
+          </div>
+        </header>
+        <main className="mx-auto max-w-4xl space-y-4 p-3 sm:p-8">
+          <p className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>Signed by {displayName(record)}{signedAt ? ` on ${signedAt}` : ''}. This document is view only and can't be changed.</span>
+          </p>
+          <SignedDocumentView record={record} />
+          {!pdfFile && !record.pdfBase64 && !record.fileUrl && record.signature_data && (
+            <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-8">
+              <p className="mb-2 text-xs font-semibold text-slate-600">Signature</p>
+              <img src={record.signature_data} alt={`Signature of ${displayName(record)}`} className="h-14 object-contain" />
+            </div>
+          )}
+        </main>
+      </div>
+    );
+  }
+
   if (isSuccess) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-4 text-center bg-[#f3f4f6]">
@@ -248,12 +310,12 @@ const SignDocument = () => {
           <CheckCircle2 className="w-8 h-8 text-green-600" />
         </div>
         <h1 className="text-2xl font-bold mb-2">Document Signed Successfully!</h1>
-        <p className="text-muted-foreground mb-6 max-w-md">Thank you for signing <strong>{documentData?.name}</strong>.</p>
-        {user?.email ? (
-          <Button onClick={() => navigate('/dashboard')}>Go to Dashboard</Button>
-        ) : (
-          <p className="text-sm text-muted-foreground">The sender has been notified. You can close this page.</p>
-        )}
+        <p className="text-muted-foreground mb-6 max-w-md">Thank you for signing <strong>{documentData?.name}</strong>. The sender has been notified.</p>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <Button className="min-h-[44px] bg-[#0A66C2] text-white hover:bg-[#08519c]" onClick={() => setIsViewing(true)}>View signed document</Button>
+          {user?.email && <Button variant="outline" className="min-h-[44px]" onClick={() => navigate('/dashboard')}>Go to Dashboard</Button>}
+        </div>
+        {!user?.email && <p className="mt-4 text-sm text-muted-foreground">You can also close this page.</p>}
       </div>
     );
   }

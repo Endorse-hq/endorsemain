@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
 import { doc, deleteDoc } from 'firebase/firestore';
 import { db } from '@/components/client';
 import { useAuth } from '@/components/AuthContext';
-import jsPDF from 'jspdf';
+import { createDraft } from '@/lib/drafts';
+import { downloadSignedDocument, originalPdf } from '@/lib/signedDocument';
+import { SignedDocumentView } from './SignedDocumentView';
+import type { AgreementTemplate } from './TemplateStudio';
 import { sanitizeHtml, shareByEmailHref, shareByWhatsAppHref, signingLink } from './signingUtils';
 import {
   type SignatureRecord,
@@ -36,19 +39,22 @@ import {
   Plus,
   PenTool,
   ArrowRight,
+  Pencil,
   X,
 } from 'lucide-react';
 
 interface AgreementsListProps {
   onOpenTemplateStudio?: () => void;
   onOpenSendModal?: () => void;
+  /** Opens a copy of a template agreement's text in the editor. */
+  onEditText?: (copy: AgreementTemplate) => void;
 }
 
-const safeFilename = (name: string) => `${name.replace(/[^a-zA-Z0-9-_ ]/g, '').trim() || 'document'}_signed.pdf`;
-
-export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateStudio, onOpenSendModal }) => {
+export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateStudio, onOpenSendModal, onEditText }) => {
   const { user, userProfile } = useAuth();
-  const { sent, received, loading } = useSignatureDocuments(user?.email);
+  const navigate = useNavigate();
+  const [copyingId, setCopyingId] = useState<string | null>(null);
+  const { sent, received, signedByMe, loading } = useSignatureDocuments(user?.email);
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'signed'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewing, setViewing] = useState<SignatureRecord | null>(null);
@@ -98,56 +104,34 @@ export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateSt
 
   const downloadSigned = async (r: SignatureRecord) => {
     try {
-      if (r.pdfBase64) {
-        const { embedItemsInPDF, downloadPDF } = await import('@/lib/pdfUtils');
-        const blob = await (await fetch(r.pdfBase64)).blob();
-        const file = new File([blob], `${r.name}.pdf`, { type: 'application/pdf' });
-        const bytes = await embedItemsInPDF(file, r.signature_positions || []);
-        downloadPDF(bytes, safeFilename(r.name));
-        return;
-      }
-
-      // Template-based document: render its text plus the captured signature.
-      const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(16);
-      pdf.text(r.name, 40, 60);
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(10);
-      const text = (r.renderedHtml || '').replace(/<\/(p|h\d|li|tr)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ');
-      const lines = pdf.splitTextToSize(text.trim(), 515);
-      let y = 90;
-      for (const line of lines) {
-        if (y > 700) {
-          pdf.addPage();
-          y = 60;
-        }
-        pdf.text(line, 40, y);
-        y += 14;
-      }
-      if (y > 660) {
-        pdf.addPage();
-        y = 60;
-      }
-      y += 20;
-      pdf.setDrawColor(203, 213, 225);
-      pdf.line(40, y, 555, y);
-      if (r.signature_data?.startsWith('data:image')) {
-        try {
-          pdf.addImage(r.signature_data, 'PNG', 40, y + 10, 140, 50);
-        } catch {
-          /* fall through to text signature */
-        }
-      }
-      pdf.setFontSize(9);
-      pdf.setTextColor(100, 116, 139);
-      const signedAt = r.signedAt?.toDate ? r.signedAt.toDate().toLocaleString() : '';
-      pdf.text(`Signed by ${displayName(r)} (${contactOf(r)})${signedAt ? ` on ${signedAt}` : ''}`, 40, y + 76);
-      pdf.text(`Endorse document ID: ${r.id}`, 40, y + 90);
-      pdf.save(safeFilename(r.name));
+      await downloadSignedDocument(r, `${displayName(r)} (${contactOf(r)})`);
     } catch (err) {
       console.error(err);
       toast.error('Could not generate the signed PDF.');
+    }
+  };
+
+  /**
+   * The sent document never changes: a signed one is sealed, so its text and signature must stay as
+   * they were. Editing starts a new copy without the signature, which can then be sent again.
+   */
+  const editCopy = async (r: SignatureRecord) => {
+    if (copyingId || !user?.uid) return;
+    setCopyingId(r.id);
+    try {
+      const file = await originalPdf(r);
+      if (file) {
+        const copy = new File([file], `${r.name.replace(/\.pdf$/i, '')} (copy).pdf`, { type: 'application/pdf' });
+        const draftId = await createDraft(user.uid, copy);
+        navigate(`/dashboard?draft=${draftId}`);
+      } else if (r.renderedHtml && onEditText) {
+        onEditText({ title: `${r.name} (copy)`, category: r.category || 'General', description: '', content: sanitizeHtml(r.renderedHtml), fields: [] });
+      }
+    } catch (err) {
+      console.error('Could not make an editable copy:', err);
+      toast.error("Couldn't make a copy to edit. Please try again.");
+    } finally {
+      setCopyingId(null);
     }
   };
 
@@ -180,6 +164,9 @@ export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateSt
             <Download className="h-4 w-4" />
           </Button>
         )}
+        <Button size="sm" variant="ghost" title="Edit a copy" aria-label="Edit a copy" disabled={copyingId === r.id} onClick={() => editCopy(r)} className={`${btn} text-slate-600 hover:text-[#0A66C2]`}>
+          <Pencil className="h-4 w-4" />
+        </Button>
         <Button size="sm" variant="ghost" title="Delete" aria-label="Delete" onClick={() => handleDelete(r)} className={`${btn} text-rose-500 hover:bg-rose-50`}>
           <Trash2 className="h-4 w-4" />
         </Button>
@@ -390,10 +377,34 @@ export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateSt
         )}
       </div>
 
+      {/* Documents other people sent that this user has signed */}
+      {signedByMe.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Documents you signed
+          </h3>
+          <ul className="mt-3 divide-y divide-slate-100">
+            {signedByMe.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-slate-900">{r.name}</p>
+                  <p className="truncate text-xs text-slate-600">
+                    From {r.senderName || r.adminName || r.ownerEmail} · Signed {formatDate(r.signedAt)}
+                  </p>
+                </div>
+                <Button asChild size="sm" variant="outline" className="shrink-0 text-xs">
+                  <Link to={`/sign/${r.id}`}><Eye className="mr-1.5 h-3.5 w-3.5" /> View</Link>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Detail modal */}
       {viewingLive && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm animate-in fade-in">
-          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
               <div className="min-w-0">
                 <h3 className="truncate text-sm font-bold text-slate-900">{viewingLive.name}</h3>
@@ -407,17 +418,7 @@ export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateSt
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
-              {viewingLive.renderedHtml ? (
-                <div
-                  className="prose prose-sm max-w-none rounded-xl border border-slate-200 p-4 text-xs text-slate-800"
-                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(viewingLive.renderedHtml) }}
-                />
-              ) : (
-                <div className="flex items-center gap-3 rounded-xl border border-slate-200 p-4 text-sm text-slate-600">
-                  <FileText className="h-5 w-5 text-[#0A66C2]" /> PDF document
-                  {isSigned(viewingLive) && ' — download it to see the placed signatures.'}
-                </div>
-              )}
+              <SignedDocumentView record={viewingLive} />
 
               {viewingLive.signature_data && (
                 <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-4">
@@ -434,9 +435,10 @@ export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateSt
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+              <div className="flex flex-wrap gap-2">
               {!isSigned(viewingLive) ? (
-                <div className="flex gap-2">
+                <>
                   <Button variant="outline" size="sm" className="text-xs" onClick={() => copyLink(viewingLive)}>
                     <Copy className="mr-1.5 h-3.5 w-3.5" /> Copy link
                   </Button>
@@ -446,12 +448,23 @@ export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateSt
                       {isWhatsApp(viewingLive) ? 'Share on WhatsApp' : 'Share via email'}
                     </a>
                   </Button>
-                </div>
+                </>
               ) : (
                 <Button size="sm" className="bg-emerald-600 text-xs text-white hover:bg-emerald-700" onClick={() => downloadSigned(viewingLive)}>
                   <Download className="mr-1.5 h-3.5 w-3.5" /> Download signed PDF
                 </Button>
               )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-xs"
+                  disabled={copyingId === viewingLive.id}
+                  title={isSigned(viewingLive) ? "The signed document can't change. This opens a new copy without the signature." : 'Opens a new copy you can change and send.'}
+                  onClick={() => editCopy(viewingLive)}
+                >
+                  <Pencil className="mr-1.5 h-3.5 w-3.5" /> {copyingId === viewingLive.id ? 'Opening…' : 'Edit a copy'}
+                </Button>
+              </div>
               <Button size="sm" variant="ghost" className="text-xs" onClick={() => setViewing(null)}>
                 Close
               </Button>

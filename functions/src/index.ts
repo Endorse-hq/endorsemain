@@ -511,10 +511,11 @@ export const notifyAgreementSigned = onCall({ secrets: [gmailEmail, gmailPasswor
       from: `"Endorse" <${senderAddress()}>`,
       to: docData.recipientEmail,
       subject: `You signed "${docData.name}"`,
-      text: `Hi ${signerName},\n\nYour signature on "${docData.name}" was recorded on ${signedDateStr}. ${senderName} has been notified.\n\nEndorse`,
+      text: `Hi ${signerName},\n\nYour signature on "${docData.name}" was recorded on ${signedDateStr}. ${senderName} has been notified.\n\nView the signed document:\n${APP_URL}/sign/${documentId}\n\nEndorse`,
       html: emailShell(`
         <p style="font-size: 15px; color: #0f172a;">Hi <strong>${escapeHtml(signerName)}</strong>,</p>
         <p style="font-size: 15px; color: #334155; line-height: 1.6;">Your signature on <strong>${escapeHtml(docData.name)}</strong> was recorded on ${signedDateStr}. ${escapeHtml(senderName)} has been notified.</p>
+        ${emailButton(`${APP_URL}/sign/${documentId}`, "View signed document")}
       `),
     });
 
@@ -523,13 +524,13 @@ export const notifyAgreementSigned = onCall({ secrets: [gmailEmail, gmailPasswor
         from: `"Endorse" <${senderAddress()}>`,
         to: docData.ownerEmail,
         subject: `${signerName} signed "${docData.name}"`,
-        text: `${signerName} (${signerContact}) signed "${docData.name}" on ${signedDateStr}.\n\nDownload the signed copy from Team Management:\n${APP_URL}/team\n\nEndorse`,
+        text: `${signerName} (${signerContact}) signed "${docData.name}" on ${signedDateStr}.\n\nView or download the signed document:\n${APP_URL}/team?doc=${documentId}\n\nEndorse`,
         html: emailShell(`
           <p style="font-size: 15px; color: #334155; line-height: 1.6;"><strong>${escapeHtml(signerName)}</strong> (${escapeHtml(signerContact)}) signed <strong>${escapeHtml(docData.name)}</strong>.</p>
           <div style="background-color: #f0fdf4; border-left: 4px solid #16a34a; padding: 12px 16px; margin: 16px 0; border-radius: 4px;">
             <p style="margin: 0; font-weight: bold; color: #166534;">Signed &middot; ${signedDateStr}</p>
           </div>
-          ${emailButton(`${APP_URL}/team`, "Download signed copy")}
+          ${emailButton(`${APP_URL}/team?doc=${documentId}`, "View signed document")}
         `),
       });
     }
@@ -1711,8 +1712,9 @@ export const sendWhatsAppOTP = onCall(
     if (docData.channel !== "whatsapp" || !docData.recipientPhone) {
       throw new HttpsError("failed-precondition", "This document is not a WhatsApp-channel document.");
     }
-    if (docData.status !== "pending") {
-      throw new HttpsError("failed-precondition", "This document has already been signed.");
+    // Signed documents get a code too, so the signer can come back and view their copy.
+    if (!["pending", "signed", "completed"].includes(docData.status)) {
+      throw new HttpsError("failed-precondition", "This document is no longer available.");
     }
     if (docData.creditOk === false) {
       throw new HttpsError("failed-precondition", "This document isn't ready to sign yet.");
@@ -1803,11 +1805,14 @@ export const verifyWhatsAppOTP = onCall({ cors: true }, async (request) => {
   // Valid OTP — clean up and mint custom auth token for the recipient
   await otpRef.delete();
 
-  // Update document status to 'viewed'
-  await db.collection("documents").doc(documentId).update({
-    deliveryStatus: "viewed",
-    viewedAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  // Update document status to 'viewed'. Coming back to a signed document changes nothing on it.
+  const docRef = db.collection("documents").doc(documentId);
+  if ((await docRef.get()).get("status") === "pending") {
+    await docRef.update({
+      deliveryStatus: "viewed",
+      viewedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
 
   // Custom token UID is scoped per-document to avoid collisions with real users
   const customToken = await admin.auth().createCustomToken(`whatsapp-signer-${documentId}`, {

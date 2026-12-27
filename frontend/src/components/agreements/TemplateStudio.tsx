@@ -119,9 +119,12 @@ const readUploadAsPdf = async (file: File) => {
 
 interface TemplateStudioProps {
   onSelectTemplateToDispatch?: (template: AgreementTemplate) => void;
+  /** Opens straight in the editor with this content, as a new template. */
+  startWith?: AgreementTemplate | null;
+  onStarted?: () => void;
 }
 
-export const TemplateStudio: React.FC<TemplateStudioProps> = ({ onSelectTemplateToDispatch }) => {
+export const TemplateStudio: React.FC<TemplateStudioProps> = ({ onSelectTemplateToDispatch, startWith, onStarted }) => {
   const { user, userProfile } = useAuth();
   const [savedTemplates, setSavedTemplates] = useState<AgreementTemplate[]>([]);
   const [mode, setMode] = useState<'library' | 'editor'>('library');
@@ -164,6 +167,14 @@ export const TemplateStudio: React.FC<TemplateStudioProps> = ({ onSelectTemplate
     setUploadedPdf(tpl?.kind === 'file' && tpl.pdfBase64 ? { dataUrl: tpl.pdfBase64, fileName: tpl.fileName || `${tpl.title}.pdf` } : null);
     setMode('editor');
   };
+
+  useEffect(() => {
+    if (!startWith) return;
+    openEditor({ ...startWith, id: undefined });
+    onStarted?.();
+    // Only when a new document is handed over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startWith]);
 
   /** Uploads a document from the user's computer and opens it in the editor so they can name and save it. */
   const handleUpload = async (file: File | undefined, replaceOnly = false) => {

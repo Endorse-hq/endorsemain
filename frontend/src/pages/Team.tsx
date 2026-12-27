@@ -49,6 +49,7 @@ const Team = () => {
 
   const [activeTeamTab, setActiveTeamTab] = useState<'agreements' | 'templates' | 'members'>('agreements');
   const [showSendModal, setShowSendModal] = useState(false);
+  const [textToEdit, setTextToEdit] = useState<AgreementTemplate | null>(null);
   const [selectedTemplateForDispatch, setSelectedTemplateForDispatch] = useState<AgreementTemplate | null>(null);
 
   useEffect(() => {
@@ -212,6 +213,10 @@ const Team = () => {
           {activeTeamTab === 'agreements' && (
             <AgreementsList
               onOpenTemplateStudio={() => setActiveTeamTab('templates')}
+              onEditText={(copy) => {
+                setTextToEdit(copy);
+                setActiveTeamTab('templates');
+              }}
               onOpenSendModal={() => {
                 setSelectedTemplateForDispatch(null);
                 setShowSendModal(true);
@@ -221,6 +226,8 @@ const Team = () => {
 
           {activeTeamTab === 'templates' && (
             <TemplateStudio
+              startWith={textToEdit}
+              onStarted={() => setTextToEdit(null)}
               onSelectTemplateToDispatch={(tpl) => {
                 setSelectedTemplateForDispatch(tpl);
                 setShowSendModal(true);
