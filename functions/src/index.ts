@@ -3,6 +3,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
 import { getTransporter, senderAddress } from "./mailer";
 import { isVerifiedAdmin } from "./admins";
+import { hasActivePaidPlan, hasPaidAccess, isTeamPlan, teamHasBusiness, TEAM_PROVIDER } from "./entitlements";
 import { teamInviteEmail } from "./emails/teamInvite";
 import * as crypto from "crypto";
 import { defineSecret } from "firebase-functions/params";
@@ -252,43 +253,89 @@ export const inviteToSign = onCall({ secrets: [gmailEmail, gmailPassword], cors:
   }
 });
 
+const INVITE_DAYS = 7;
+/** Only a hash of the token is stored, so reading an invite doesn't let anyone use it. */
+const hashInviteToken = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
+
+// Joins the team an invite is for. Everything is checked again here, in one transaction: the invite
+// must be one this server made, unexpired, unused and sent to the caller's verified address, by
+// someone who is still an admin of a team with an active Business plan.
 export const acceptTeamInvite = onCall({ cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "User must be logged in to accept an invite.");
   }
-  const { uid, email } = request.auth.token;
-  const { token } = request.data as AcceptInvitePayload;
+  const uid = request.auth.uid;
+  const email = request.auth.token.email?.toLowerCase();
+  if (!email || request.auth.token.email_verified !== true) {
+    throw new HttpsError("permission-denied", "Verify your email address before joining a team.");
+  }
+  const { token } = (request.data ?? {}) as Partial<AcceptInvitePayload>;
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+    throw new HttpsError("invalid-argument", "This invitation link isn't valid.");
+  }
 
   const db = admin.firestore();
-  const invitesRef = db.collection('invites');
-  const inviteQuery = await invitesRef.where('token', '==', token).where('toEmail', '==', email).limit(1).get();
+  const inviteQuery = db.collection("invites").where("tokenHash", "==", hashInviteToken(token)).limit(1);
+  const userRef = db.collection("users").doc(uid);
 
-  if (inviteQuery.empty) {
-    throw new HttpsError('not-found', 'Invitation not found, is invalid, or is for another email address.');
-  }
+  return db.runTransaction(async (tx) => {
+    const inviteDoc = (await tx.get(inviteQuery)).docs[0];
+    const invite = inviteDoc?.data();
+    if (!invite || invite.toEmail !== email) {
+      throw new HttpsError("not-found", "Invitation not found, is invalid, or is for another email address.");
+    }
+    if (invite.status !== "pending") {
+      throw new HttpsError("already-exists", "This invitation has already been used.");
+    }
+    if (!invite.expiresAt?.toMillis || invite.expiresAt.toMillis() <= Date.now()) {
+      throw new HttpsError("deadline-exceeded", "This invitation has expired. Ask your team admin for a new one.");
+    }
+    if (invite.role !== "member" && invite.role !== "admin") {
+      throw new HttpsError("failed-precondition", "This invitation isn't valid. Ask your team admin for a new one.");
+    }
 
-  const inviteDoc = inviteQuery.docs[0];
-  const inviteData = inviteDoc.data();
+    const teamRef = db.collection("teams").doc(invite.teamId);
+    const [teamSnap, inviterSnap, userSnap] = await Promise.all([
+      tx.get(teamRef),
+      tx.get(teamRef.collection("members").doc(String(invite.invitedByUid || "unknown"))),
+      tx.get(userRef),
+    ]);
+    if (!teamSnap.exists || inviterSnap.data()?.role !== "admin") {
+      throw new HttpsError("permission-denied", "This invitation is no longer valid. Ask your team admin for a new one.");
+    }
+    if (!(await teamHasBusiness(teamSnap.data(), (ref) => tx.get(ref)))) {
+      throw new HttpsError("failed-precondition", "This team doesn't have an active Business plan.");
+    }
+    const user = userSnap.data();
+    if (user?.teamId) {
+      const current = await tx.get(db.collection("teams").doc(user.teamId).collection("members").doc(uid));
+      if (current.exists) {
+        throw new HttpsError("failed-precondition", "You're already in a team. Leave it before joining another.");
+      }
+    }
 
-  if (inviteData.status !== 'pending') {
-    throw new HttpsError('already-exists', 'This invitation has already been accepted.');
-  }
-
-  const { teamId, role } = inviteData;
-
-  const batch = db.batch();
-
-  const memberRef = db.collection('teams').doc(teamId).collection('members').doc(uid);
-  batch.set(memberRef, { email, role, status: 'active', addedAt: admin.firestore.FieldValue.serverTimestamp() });
-
-  const userRef = db.collection('users').doc(uid);
-  batch.set(userRef, { teamId, plan: 'business' }, { merge: true });
-
-  batch.update(inviteDoc.ref, { status: 'accepted', acceptedAt: admin.firestore.FieldValue.serverTimestamp(), acceptedByUid: uid });
-
-  await batch.commit();
-
-  return { success: true, message: 'Team joined successfully.' };
+    tx.set(teamRef.collection("members").doc(uid), {
+      email,
+      role: invite.role,
+      status: "active",
+      addedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    // The Business plan here is only for display (see entitlements.ts). Someone who pays for their
+    // own plan keeps it as it is.
+    const paysOwn = hasActivePaidPlan(user) && !isTeamPlan(user, false);
+    tx.set(userRef, paysOwn ? { teamId: invite.teamId } : {
+      teamId: invite.teamId,
+      plan: "business",
+      paymentProvider: TEAM_PROVIDER,
+      planExpiresAt: admin.firestore.FieldValue.delete(),
+    }, { merge: true });
+    tx.update(inviteDoc.ref, {
+      status: "accepted",
+      acceptedAt: admin.firestore.FieldValue.serverTimestamp(),
+      acceptedByUid: uid,
+    });
+    return { success: true, message: "Team joined successfully." };
+  });
 });
 
 // Emails a signed PDF (e.g. to a client). Recipients are arbitrary by design, so this is limited to
@@ -940,13 +987,6 @@ const FREE_DOCUMENT_LIMIT = 3;
 const PLAN_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// A plan with no end date (team members, payments made before plans expired) stays active.
-const hasActivePaidPlan = (data: admin.firestore.DocumentData | undefined) => {
-  if (!data || (data.plan !== "pro" && data.plan !== "business")) return false;
-  const endsAt = data.planExpiresAt?.toMillis?.();
-  return endsAt === undefined || endsAt > Date.now();
-};
-
 // Gives the user PLAN_DAYS of the plan, added on to any time left on the same plan. Each payment
 // reference is recorded so a webhook delivered twice can't extend the plan twice.
 const grantPaidPlan = async (userId: string, planId: string, paymentRef: string, extra: Record<string, unknown> = {}) => {
@@ -1002,7 +1042,7 @@ export const claimDocumentCredit = onCall({ cors: true }, async (request) => {
     }
 
     const data = userSnap.data();
-    const paid = isAdmin || hasActivePaidPlan(data);
+    const paid = isAdmin || (await hasPaidAccess(userRef.id, data, (ref) => tx.get(ref)));
     const used = Number(data?.freeDocsUsed || 0);
     if (!paid) {
       if (used >= FREE_DOCUMENT_LIMIT) {
@@ -1257,35 +1297,43 @@ export const removeTeamMember = onCall({ cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "User must be logged in.");
   }
-  const { uid: removerUid } = request.auth.token;
-  const { teamId, memberId } = request.data as RemoveMemberPayload;
+  const removerUid = request.auth.uid;
+  const { teamId, memberId } = (request.data ?? {}) as Partial<RemoveMemberPayload>;
+  if (!teamId || !memberId || typeof teamId !== "string" || typeof memberId !== "string") {
+    throw new HttpsError("invalid-argument", "Missing team or member.");
+  }
 
   const db = admin.firestore();
-  const memberRef = db.collection('teams').doc(teamId).collection('members').doc(memberId);
-  const removerRef = db.collection('teams').doc(teamId).collection('members').doc(removerUid);
+  const teamRef = db.collection("teams").doc(teamId);
+  const memberRef = teamRef.collection("members").doc(memberId);
+  const userRef = db.collection("users").doc(memberId);
 
-  const removerDoc = await removerRef.get();
-  if (!removerDoc.exists || removerDoc.data()?.role !== 'admin') {
-    throw new HttpsError('permission-denied', 'You must be an admin to remove members.');
-  }
-
-  if (removerUid === memberId) {
-    const membersQuery = await db.collection('teams').doc(teamId).collection('members')
-      .where('role', '==', 'admin').get();
-    if (membersQuery.size <= 1) {
-      throw new HttpsError('failed-precondition', 'You cannot remove the last admin of the team.');
+  return db.runTransaction(async (tx) => {
+    const [remover, member, team, userSnap] = await Promise.all([
+      tx.get(teamRef.collection("members").doc(removerUid)),
+      tx.get(memberRef),
+      tx.get(teamRef),
+      tx.get(userRef),
+    ]);
+    if (remover.data()?.role !== "admin") {
+      throw new HttpsError("permission-denied", "You must be an admin to remove members.");
     }
-  }
+    if (!member.exists) throw new HttpsError("not-found", "That person isn't in this team.");
+    // The team runs on its owner's plan, so it can't lose them.
+    if (team.data()?.ownerId === memberId) {
+      throw new HttpsError("failed-precondition", "The team owner can't be removed.");
+    }
 
-  const batch = db.batch();
-  batch.delete(memberRef);
-
-  const userRef = db.collection('users').doc(memberId);
-  batch.update(userRef, { teamId: admin.firestore.FieldValue.delete() });
-
-  await batch.commit();
-
-  return { success: true, message: 'Member removed.' };
+    tx.delete(memberRef);
+    const user = userSnap.data();
+    if (user?.teamId === teamId) {
+      tx.update(userRef, {
+        teamId: admin.firestore.FieldValue.delete(),
+        ...(isTeamPlan(user, false) ? { plan: "free", paymentProvider: admin.firestore.FieldValue.delete() } : {}),
+      });
+    }
+    return { success: true, message: "Member removed." };
+  });
 });
 
 // --- POSTGRES / PRISMA FUNCTIONS ---
@@ -1438,6 +1486,10 @@ export const createTeam = onCall({ cors: true }, async (request) => {
   if (userDoc.exists && userDoc.data()?.teamId) {
     throw new HttpsError("already-exists", "You are already part of a team.");
   }
+  const ownsBusiness = userDoc.data()?.plan === "business" && await hasPaidAccess(uid, userDoc.data());
+  if (!ownsBusiness && !isVerifiedAdmin(request.auth)) {
+    throw new HttpsError("failed-precondition", "Teams are part of the Business plan. Upgrade to create one.");
+  }
 
   const batch = db.batch();
 
@@ -1476,8 +1528,9 @@ export const inviteTeamMember = onCall({
     throw new HttpsError("unauthenticated", "User must be logged in.");
   }
 
-  const { inviteEmail, role: requestedRole = 'member' } = request.data as { inviteEmail: string; role: string };
-  if (!inviteEmail || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(String(inviteEmail).trim())) {
+  const { inviteEmail: rawEmail, role: requestedRole = 'member' } = request.data as { inviteEmail: string; role: string };
+  const inviteEmail = String(rawEmail ?? "").trim().toLowerCase();
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(inviteEmail)) {
     throw new HttpsError("invalid-argument", "A valid invite email is required.");
   }
   if (requestedRole !== 'member' && requestedRole !== 'admin') {
@@ -1500,19 +1553,24 @@ export const inviteTeamMember = onCall({
   if (!callerMember.exists || callerMember.data()?.role !== 'admin') {
     throw new HttpsError("permission-denied", "Only team admins can invite new members.");
   }
+  const teamSnap = await db.collection('teams').doc(teamId).get();
+  if (!(await teamHasBusiness(teamSnap.data()))) {
+    throw new HttpsError("failed-precondition", "Inviting teammates needs an active Business plan on the team owner's account.");
+  }
   await consumeSendQuota(request.auth.uid);
 
   try {
-    const teamSnap = await db.collection('teams').doc(teamId).get();
     const token = crypto.randomBytes(32).toString('hex');
     
     await db.collection('invites').add({
       teamId,
       toEmail: inviteEmail,
       role,
-      token,
+      tokenHash: hashInviteToken(token),
       status: 'pending',
       invitedBy: request.auth.token.email || request.auth.uid,
+      invitedByUid: request.auth.uid,
+      expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + INVITE_DAYS * DAY_MS),
       createdAt: admin.firestore.FieldValue.serverTimestamp()
     });
 

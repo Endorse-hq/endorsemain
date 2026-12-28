@@ -10,8 +10,9 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Anyone can sign up with an address they don't own, so an admin address must be verified.
     function isAdmin() {
-      return isSignedIn() && request.auth.token.email in
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email in
         ['bankoleebenezer111@gmail.com', 'omakaoe@gmail.com', 'ayindeenny112@gmail.com'];
     }
 
@@ -163,12 +164,12 @@ service cloud.firestore {
 
     match /invites/{inviteId} {
       allow read: if isSignedIn() &&
-        (isAdmin() || request.auth.token.email == resource.data.toEmail ||
+        (isAdmin() ||
+         (request.auth.token.email_verified == true && request.auth.token.email == resource.data.toEmail) ||
          request.auth.token.email == resource.data.invitedBy || isTeamMember(resource.data.teamId));
-      allow create: if isSignedIn() && request.auth.token.email == request.resource.data.invitedBy;
-      // Status transitions (accept/expire) are only performed server-side via
-      // the acceptTeamInvite Cloud Function, which uses the Admin SDK.
-      allow update: if false;
+      // An invite grants a role in a team, so only the server makes them (inviteTeamMember) and
+      // marks them used (acceptTeamInvite). Clients may only cancel one they sent.
+      allow create, update: if false;
       allow delete: if isSignedIn() &&
         (isAdmin() || request.auth.token.email == resource.data.invitedBy);
     }
