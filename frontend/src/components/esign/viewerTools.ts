@@ -133,7 +133,8 @@ export async function extractPdfText(file: File): Promise<string[]> {
     import('react-pdf'),
     import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
   ]);
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  // Always set it: react-pdf fills in a default path that doesn't exist on our site.
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const pages: string[] = [];
   for (let i = 1; i <= pdf.numPages; i++) {

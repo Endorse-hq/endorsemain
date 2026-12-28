@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 import { toast } from "sonner";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { AppHeader } from "@/components/AppHeader";
 import { httpsCallable } from "@/lib/callable";
 import { db, functions } from "@/components/client";
@@ -39,6 +39,7 @@ interface TeamMember {
 
 const Team = () => {
   const { user, userProfile } = useAuth();
+  const [searchParams] = useSearchParams();
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<'admin' | 'member'>("member");
@@ -47,7 +48,10 @@ const Team = () => {
   const [teamName, setTeamName] = useState("");
   const [isCreatingTeam, setIsCreatingTeam] = useState(false);
 
-  const [activeTeamTab, setActiveTeamTab] = useState<'agreements' | 'templates' | 'members'>('agreements');
+  const [activeTeamTab, setActiveTeamTab] = useState<'agreements' | 'templates' | 'members'>(() => {
+    const tab = searchParams.get('tab');
+    return tab === 'templates' || tab === 'members' ? tab : 'agreements';
+  });
   const [showSendModal, setShowSendModal] = useState(false);
   const [textToEdit, setTextToEdit] = useState<AgreementTemplate | null>(null);
   const [selectedTemplateForDispatch, setSelectedTemplateForDispatch] = useState<AgreementTemplate | null>(null);
@@ -76,6 +80,11 @@ const Team = () => {
       } as TeamMember));
       updateCombined();
       setLoadingMembers(false);
+    }, (err) => {
+      console.warn('Could not load teammates:', err);
+      activeMembers = []; // For example, the user was just removed from the team.
+      updateCombined();
+      setLoadingMembers(false);
     });
 
     const invitesRef = collection(db, 'invites');
@@ -87,7 +96,7 @@ const Team = () => {
         name: 'Pending Invitation',
       } as TeamMember));
       updateCombined();
-    });
+    }, (err) => console.warn('Could not load invitations:', err));
 
     return () => {
       unsubMembers();
@@ -138,7 +147,7 @@ const Team = () => {
   };
 
   const handleRemoveMember = async (member: TeamMember) => {
-    if (window.confirm(`Remove ${member.email} from the team?`)) {
+    if (window.confirm(member.role === 'pending' ? `Cancel the invitation to ${member.email}?` : `Remove ${member.email} from the team? They will lose access to everything shared with the team, and what they shared will stay theirs.`)) {
       const toastId = toast.loading("Removing member...");
       try {
         if (member.role === 'pending') {

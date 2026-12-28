@@ -20,9 +20,25 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == ('whatsapp-signer-' + docId);
     }
 
+    // One of several signers, who confirmed a code on WhatsApp. Only the server can make this token.
+    function isWhatsAppCoSigner(docId) {
+      return isSignedIn() && request.auth.token.get('signerType', '') == 'whatsapp' &&
+        request.auth.token.get('signerId', '') != '' && request.auth.token.get('documentId', '') == docId;
+    }
+
     function isTeamMember(teamId) {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid));
+    }
+
+    function isTeamAdmin(teamId) {
+      return isTeamMember(teamId) &&
+        get(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // An item is either private (no teamId) or shared with a team the person belongs to.
+    function mayShareWith(data) {
+      return !('teamId' in data) || isTeamMember(data.teamId);
     }
 
     // Fields that must never be settable directly by a client — they are only
@@ -45,6 +61,11 @@ service cloud.firestore {
         !request.resource.data.keys().hasAny(protectedUserFields());
       allow update: if isAdmin() || (isSelf(userId) && !touchesProtectedUserFields());
       allow delete: if false;
+
+      // Invoices the user made. Private to them.
+      match /invoices/{invoiceId} {
+        allow read, write: if isSelf(userId);
+      }
     }
 
     // The person a document was sent to, signed in with that (verified) email.
@@ -54,32 +75,54 @@ service cloud.firestore {
         request.auth.token.email == resource.data.recipientEmail;
     }
 
+    // One of several signers, signed in with their verified email.
+    function isCoSigner() {
+      return isSignedIn() && request.auth.token.email_verified == true &&
+        request.auth.token.email in resource.data.signerEmails;
+    }
+
     // A sent document starts with creditOk == false; claimDocumentCredit flips it to true once it
     // has been counted against the sender's plan. Older documents have no creditOk at all.
     function isCounted() {
       return resource.data.get('creditOk', true) != false;
     }
 
+    // The sender, any signer, or someone on the team it is shared with.
+    function isParty(docId) {
+      let d = get(/databases/$(database)/documents/documents/$(docId)).data;
+      return isAdmin() || request.auth.token.email == d.ownerEmail ||
+        (request.auth.token.email_verified == true &&
+          (request.auth.token.email == d.get('recipientEmail', null) || request.auth.token.email in d.get('signerEmails', []))) ||
+        ('teamId' in d && isTeamMember(d.teamId));
+    }
+
     match /documents/{docId} {
       allow read: if isSignedIn() &&
-        (isAdmin() || isWhatsAppSigner(docId) || request.auth.token.email == resource.data.ownerEmail || isRecipient());
+        (isAdmin() || isWhatsAppSigner(docId) || request.auth.token.email == resource.data.ownerEmail || isRecipient() ||
+         isCoSigner() || isWhatsAppCoSigner(docId) || isTeamMember(resource.data.teamId));
+      // Documents with several signers are written only by the server (createSharedDocument,
+      // submitSignature, cancelDocument), so nobody can touch another person's signature.
       // Senders can't touch plan counting or the audit/seal fields, which only the server writes,
       // and can't change a document once it has been sealed.
       allow update: if isSignedIn() &&
         (isAdmin() || (request.auth.token.email == resource.data.ownerEmail &&
           !('documentHash' in resource.data) &&
+          !('signers' in resource.data) && !('signers' in request.resource.data) &&
+          resource.data.status != 'cancelled' &&
           !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['creditOk', 'documentHash', 'sealedAt', 'signerUid', 'viewedAt'])));
+            .hasAny(['creditOk', 'documentHash', 'sealedAt', 'signerUid', 'viewedAt', 'teamId', 'sharedAt', 'signerEmails'])));
       // Recipients (by email, or by verified WhatsApp code) may only record their
       // signature on a pending document — nothing else.
       allow update: if (isRecipient() || isWhatsAppSigner(docId)) &&
         isCounted() &&
+        !('signers' in resource.data) &&
         resource.data.status == 'pending' &&
         request.resource.data.status == 'signed' &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['status', 'signature_data', 'signature_positions', 'signedAt']);
       allow create: if isSignedIn() &&
         request.auth.token.email == request.resource.data.ownerEmail &&
+        !request.resource.data.keys().hasAny(['signers', 'signerEmails', 'teamId']) &&
         // creditOk may be left out while FREE_LIMIT_ENFORCED (src/lib/plan.ts) is false; a client can
         // never mark its own document as counted. Once the limit is on, tighten this back to
         // request.resource.data.get('creditOk', null) == false.
@@ -88,10 +131,22 @@ service cloud.firestore {
       allow update: if isSignedIn() && request.auth.token.email == resource.data.ownerEmail &&
         request.resource.data.hiddenByOwner == true &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenByOwner']);
+      // Sharing with the sender's own team, or stopping. Allowed on signed documents: it changes who can
+      // look, not what was signed.
+      allow update: if isSignedIn() && request.auth.token.email == resource.data.ownerEmail &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teamId', 'sharedAt']) &&
+        mayShareWith(request.resource.data);
       // A signed document is the signer's record too, so the sender can only hide it, not delete it.
       allow delete: if isSignedIn() &&
-        (isAdmin() || (request.auth.token.email == resource.data.ownerEmail &&
-          !(resource.data.get('status', 'pending') in ['signed', 'completed'])));
+        (isAdmin() || ((request.auth.token.email == resource.data.ownerEmail || isTeamAdmin(resource.data.teamId)) &&
+          !(resource.data.get('status', 'pending') in ['signed', 'completed']) &&
+          resource.data.get('signedCount', 0) == 0));
+
+      // What each of several signers added. Written only by the server.
+      match /signatures/{signerId} {
+        allow read: if isSignedIn() && (isWhatsAppCoSigner(docId) || isParty(docId));
+        allow write: if false;
+      }
 
       // Comments pinned to the document, visible to the owner and its signers.
       match /comments/{commentId} {
@@ -99,9 +154,10 @@ service cloud.firestore {
           return get(/databases/$(database)/documents/documents/$(docId)).data;
         }
         function canAccessParent() {
-          return isSignedIn() && (isAdmin() || isWhatsAppSigner(docId) ||
+          return isSignedIn() && (isAdmin() || isWhatsAppSigner(docId) || isWhatsAppCoSigner(docId) ||
             request.auth.token.email == parent().ownerEmail ||
-            (request.auth.token.email_verified == true && request.auth.token.email == parent().recipientEmail));
+            (request.auth.token.email_verified == true &&
+              (request.auth.token.email == parent().get('recipientEmail', null) || request.auth.token.email in parent().get('signerEmails', []))));
         }
 
         allow read: if canAccessParent();
@@ -123,10 +179,7 @@ service cloud.firestore {
 
       // Audit trail: written only by the server (Admin SDK), readable by the document's parties.
       match /audit/{eventId} {
-        allow read: if isSignedIn() && (isAdmin() || isWhatsAppSigner(docId) ||
-          request.auth.token.email == get(/databases/$(database)/documents/documents/$(docId)).data.ownerEmail ||
-          (request.auth.token.email_verified == true &&
-            request.auth.token.email == get(/databases/$(database)/documents/documents/$(docId)).data.recipientEmail));
+        allow read: if isSignedIn() && (isWhatsAppSigner(docId) || isWhatsAppCoSigner(docId) || isParty(docId));
         allow write: if false;
       }
     }
@@ -195,8 +248,15 @@ service cloud.firestore {
     }
 
     match /templates/{templateId} {
-      allow read, update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
-      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      // Private unless the owner shares it. Teammates can then use it; only the owner and team
+      // admins can change or delete it, and only the owner decides who it is shared with.
+      allow read: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isTeamMember(resource.data.teamId));
+      allow delete: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isTeamAdmin(resource.data.teamId));
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid && mayShareWith(request.resource.data);
+      allow update: if isSignedIn() && resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == request.auth.uid && mayShareWith(request.resource.data);
+      allow update: if isSignedIn() && isTeamAdmin(resource.data.teamId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerUid', 'ownerName', 'teamId', 'sharedAt', 'createdAt']);
     }
 
     // Newsletter signups (public form). Document ID is the lowercased email, so a repeat

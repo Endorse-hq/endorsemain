@@ -6,7 +6,9 @@ import { toast } from 'sonner';
 import { collection, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, query, where, onSnapshot, deleteField } from 'firebase/firestore';
 import { db } from '@/components/client';
 import { useAuth } from '@/components/AuthContext';
-import { Save, Plus, Send, Upload, Loader2, X } from 'lucide-react';
+import { Save, Plus, Send, Upload, Loader2, Users, X } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { setShared, useMyTeam } from './documentTracking';
 import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
 import { fileToDataUrl, MAX_PDF_BYTES } from './signingUtils';
@@ -58,7 +60,7 @@ export const DEFAULT_TEMPLATES: AgreementTemplate[] = [
       <p>These obligations do not apply to information that is publicly available, already known to the receiving Party, independently developed, or lawfully received from a third party.</p>
       <h4>4. Term</h4>
       <p>This Agreement remains in effect for two (2) years from the date above.</p>
-      <p>By signing below, {{RECIPIENT_NAME}} agrees to the terms of this Agreement.</p>
+      <p>By signing below, you agree to the terms of this Agreement.</p>
       <p>Sent by: <strong>{{SENDER_NAME}}</strong></p>
     `,
   },
@@ -127,6 +129,11 @@ interface TemplateStudioProps {
 export const TemplateStudio: React.FC<TemplateStudioProps> = ({ onSelectTemplateToDispatch, startWith, onStarted }) => {
   const { user, userProfile } = useAuth();
   const [savedTemplates, setSavedTemplates] = useState<AgreementTemplate[]>([]);
+  const { teamId, isTeamAdmin } = useMyTeam(userProfile?.teamId, user?.uid);
+  const [teamTemplates, setTeamTemplates] = useState<AgreementTemplate[]>([]);
+  const [searchParams] = useSearchParams();
+  const [scope, setScope] = useState<'mine' | 'team'>(searchParams.get('view') === 'team' ? 'team' : 'mine');
+  const teamView = !!teamId && scope === 'team';
   const [mode, setMode] = useState<'library' | 'editor'>('library');
 
   /** Firestore ID of the saved template being edited; null when creating a new one or copying a built-in. */
@@ -155,10 +162,26 @@ export const TemplateStudio: React.FC<TemplateStudioProps> = ({ onSelectTemplate
     );
   }, [user?.uid]);
 
-  const templates = [...savedTemplates, ...DEFAULT_TEMPLATES];
+  useEffect(() => {
+    setTeamTemplates([]);
+    if (!teamId) return;
+    return onSnapshot(
+      query(collection(db, 'templates'), where('teamId', '==', teamId)),
+      (snap) => setTeamTemplates(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as AgreementTemplate)),
+      (err) => {
+        console.warn('Could not load team templates:', err);
+        setTeamTemplates([]);
+      }
+    );
+  }, [teamId]);
+
+  const templates = teamView ? teamTemplates : [...savedTemplates, ...DEFAULT_TEMPLATES];
+  const isMine = (tpl: AgreementTemplate) => !!tpl.id && tpl.ownerUid === user?.uid;
+  /** Owners and team admins change the shared template itself; everyone else gets their own copy. */
+  const canEdit = (tpl: AgreementTemplate) => isMine(tpl) || (!!tpl.teamId && isTeamAdmin);
 
   const openEditor = (tpl?: AgreementTemplate) => {
-    setEditingId(tpl?.id ?? null);
+    setEditingId(tpl?.id && canEdit(tpl) ? tpl.id : null);
     setTitle(tpl ? tpl.title : 'New template');
     setCategory(tpl?.category || 'General');
     setDescription(tpl?.description || '');
@@ -443,6 +466,21 @@ export const TemplateStudio: React.FC<TemplateStudioProps> = ({ onSelectTemplate
         <p className="mt-1 text-[11px] text-slate-500">PDF or Word (.doc, .docx), up to 600KB. Word files are converted to PDF.</p>
       </div>
 
+      {teamId && (
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1" role="group" aria-label="Whose templates">
+          {([{ id: 'mine', label: 'Mine' }, { id: 'team', label: 'Shared with team' }] as const).map((v) => (
+            <button key={v.id} aria-pressed={scope === v.id} onClick={() => setScope(v.id)} className={`min-h-[40px] rounded-md px-4 text-sm font-semibold ${scope === v.id ? 'bg-[#0A66C2] text-white' : 'text-slate-600'}`}>
+              {v.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {teamView && templates.length === 0 && (
+        <p className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+          Nothing shared with your team yet. Go to Mine and choose Share with team on one of your templates.
+        </p>
+      )}
+
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {templates.map((tpl) => {
           const key = tpl.id || tpl.title;
@@ -453,8 +491,8 @@ export const TemplateStudio: React.FC<TemplateStudioProps> = ({ onSelectTemplate
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{tpl.category}</span>
                   {tpl.kind === 'file' && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">PDF</span>}
-                  {tpl.id && <span className="rounded-full bg-[#FFF4D6] px-2 py-0.5 text-[10px] font-semibold text-slate-700">Yours</span>}
-                  {tpl.id && (
+                  {tpl.id && <span className="truncate rounded-full bg-[#FFF4D6] px-2 py-0.5 text-[10px] font-semibold text-slate-700">{isMine(tpl) ? 'Yours' : `From ${tpl.ownerName || 'a teammate'}`}</span>}
+                  {tpl.id && canEdit(tpl) && (
                     <button
                       onClick={() => deleteTemplate(tpl)}
                       disabled={busy}
@@ -477,9 +515,18 @@ export const TemplateStudio: React.FC<TemplateStudioProps> = ({ onSelectTemplate
                   </Button>
                 )}
                 <Button variant="outline" size="sm" onClick={() => openEditor(tpl)} className="text-xs">
-                  Edit
+                  {tpl.id && !canEdit(tpl) ? 'Edit a copy' : 'Edit'}
                 </Button>
               </div>
+              {teamId && isMine(tpl) && (
+                <button
+                  type="button"
+                  onClick={() => setShared('templates', tpl.id!, tpl.title, tpl.teamId ? null : teamId)}
+                  className="mt-2 flex min-h-[36px] items-center justify-center gap-1.5 text-xs font-semibold text-[#0A66C2] hover:underline"
+                >
+                  <Users className="h-3.5 w-3.5" /> {tpl.teamId ? 'Stop sharing with team' : 'Share with team'}
+                </button>
+              )}
             </div>
           );
         })}

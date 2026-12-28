@@ -1,6 +1,7 @@
 /**
  * PDF tools that run entirely in the browser: no upload, so they're fast and work for any size
- * the device can handle. pdf.js (already bundled via react-pdf) reads text; pdf-lib merges.
+ * the device can handle. pdf.js (already bundled via react-pdf) reads text and draws pages;
+ * pdf-lib merges; @cantoo/pdf-lib, a fork that can encrypt, adds passwords.
  */
 
 const loadPdfJs = async () => {
@@ -8,7 +9,8 @@ const loadPdfJs = async () => {
     import('react-pdf'),
     import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
   ]);
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  // Always set it: react-pdf fills in a default path that doesn't exist on our site.
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   return pdfjs;
 };
 
@@ -35,6 +37,76 @@ export const mergePdfs = async (files: File[]): Promise<Blob> => {
     pages.forEach((page) => merged.addPage(page));
   }
   return new Blob([await merged.save()], { type: 'application/pdf' });
+};
+
+// ---------- Password protection ----------
+
+/** Returns an encrypted copy that can't be opened without the password. */
+export const protectPdf = async (file: File, password: string): Promise<Blob> => {
+  const { PDFDocument } = await import('@cantoo/pdf-lib');
+  let pdf;
+  try {
+    pdf = await PDFDocument.load(await file.arrayBuffer());
+  } catch (err) {
+    if (/encrypt/i.test(String((err as Error)?.message))) throw new Error(`"${file.name}" is already protected. Remove its password first.`);
+    throw readError(err, file.name);
+  }
+  pdf.encrypt({
+    userPassword: password,
+    ownerPassword: password,
+    permissions: { printing: 'highResolution', copying: true, modifying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true },
+  });
+  return new Blob([(await pdf.save()) as BlobPart], { type: 'application/pdf' });
+};
+
+// ---------- PDF to image ----------
+
+const IMAGE_SCALE = 2; // 144 dpi: sharp on screen and fine to print.
+const MAX_IMAGE_SIDE = 4000; // Phones refuse very large canvases.
+
+/** Turns every page into a JPG. One page gives a .jpg; several give a .zip of them. */
+export const pdfToImages = async (file: File): Promise<{ blob: Blob; extension: 'jpg' | 'zip' }> => {
+  const pdfjs = await loadPdfJs();
+  let pdf;
+  try {
+    pdf = await pdfjs.getDocument({
+      data: new Uint8Array(await file.arrayBuffer()),
+      standardFontDataUrl: '/pdfjs/standard_fonts/',
+      cMapUrl: '/pdfjs/cmaps/',
+      cMapPacked: true,
+    }).promise;
+  } catch (err) {
+    throw readError(err, file.name);
+  }
+
+  const images: Blob[] = [];
+  const canvas = document.createElement('canvas');
+  try {
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const size = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(IMAGE_SCALE, MAX_IMAGE_SIDE / Math.max(size.width, size.height)) });
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const canvasContext = canvas.getContext('2d');
+      if (!canvasContext) throw new Error("Your browser couldn't draw this PDF.");
+      await page.render({ canvasContext, viewport, background: '#ffffff' }).promise;
+      const image = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+      if (!image) throw new Error(`Page ${i} couldn't be turned into an image.`);
+      images.push(image);
+      page.cleanup();
+    }
+  } finally {
+    canvas.width = canvas.height = 0; // Frees the memory straight away.
+    await pdf.destroy();
+  }
+
+  if (images.length === 1) return { blob: images[0], extension: 'jpg' };
+  const digits = String(images.length).length;
+  const entries = await Promise.all(
+    images.map(async (image, i) => ({ name: `page-${String(i + 1).padStart(digits, '0')}.jpg`, data: new Uint8Array(await image.arrayBuffer()) }))
+  );
+  return { blob: zip(entries, 'application/zip'), extension: 'zip' };
 };
 
 // ---------- PDF to Word ----------
@@ -189,7 +261,7 @@ const crc32 = (bytes: Uint8Array) => {
   return (crc ^ 0xffffffff) >>> 0;
 };
 
-const zip = (entries: { name: string; data: string }[], type: string): Blob => {
+const zip = (entries: { name: string; data: string | Uint8Array }[], type: string): Blob => {
   const enc = new TextEncoder();
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
@@ -197,7 +269,7 @@ const zip = (entries: { name: string; data: string }[], type: string): Blob => {
 
   for (const entry of entries) {
     const name = enc.encode(entry.name);
-    const data = enc.encode(entry.data);
+    const data = typeof entry.data === 'string' ? enc.encode(entry.data) : entry.data;
     const crc = crc32(data);
 
     const local = new Uint8Array(30 + name.length);

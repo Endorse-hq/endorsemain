@@ -83,7 +83,7 @@ export function AppHeader() {
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger className="flex items-center gap-2 rounded-full p-1 pr-2 outline-none hover:bg-slate-100" aria-label="Account menu">
               <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-100 text-sm font-bold text-[#0A66C2]">
-                {user?.photoURL ? <img src={user.photoURL} alt="" className="h-full w-full object-cover" /> : initialsOf(name, user?.email)}
+                {userProfile?.photoData || user?.photoURL ? <img src={userProfile?.photoData || user?.photoURL || ""} alt="" className="h-full w-full object-cover" /> : initialsOf(name, user?.email)}
               </span>
               <ChevronDown className="hidden h-4 w-4 text-slate-400 sm:block" />
             </DropdownMenuTrigger>

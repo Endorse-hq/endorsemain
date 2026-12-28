@@ -235,3 +235,13 @@ test("rules: people can't touch their own plan or team", async () => {
   }
   assert.equal(await client("PATCH", "users/me", claims("me"), { name: "New" }), 200);
 });
+
+test("rules: invoices are private to the person who made them", async () => {
+  const doc = "users/ada/invoices/inv-1";
+  assert.equal(await client("PATCH", doc, claims("ada"), { number: "INV-2026-001" }), 200);
+  assert.equal(await client("GET", doc, claims("ada")), 200);
+  assert.equal(await client("GET", doc, claims("eve")), 403);
+  assert.equal(await client("PATCH", doc, claims("eve"), { number: "x" }), 403);
+  assert.equal(await client("DELETE", doc, claims("eve")), 403);
+  assert.equal(await client("DELETE", doc, claims("ada")), 200);
+});

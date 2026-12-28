@@ -12,9 +12,9 @@ import { updateProfile, updatePassword, EmailAuthProvider, reauthenticateWithCre
 import { httpsCallable } from "@/lib/callable";
 import { FREE_DOCUMENT_LIMIT, FREE_LIMIT_ENFORCED, planStatus } from "@/lib/plan";
 import { billingErrorMessage, openBillingPortal } from "@/lib/billing";
-import { functions, auth, db, storage } from "@/components/client";
+import { functions, auth, db } from "@/components/client";
 import { setDoc, doc } from "firebase/firestore";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { compressBrandLogo, compressImage } from "@/lib/blogImage";
 
 import {
   User,
@@ -56,8 +56,7 @@ const Settings = () => {
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [isSavingBranding, setIsSavingBranding] = useState(false);
 
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [photoUrl, setPhotoUrl] = useState(user?.photoURL || "");
+  const [photoUrl, setPhotoUrl] = useState(userProfile?.photoData || user?.photoURL || "");
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -93,9 +92,7 @@ const Settings = () => {
     if (user?.displayName) {
       setDisplayName(user.displayName);
     }
-    if (user?.photoURL) {
-      setPhotoUrl(user.photoURL);
-    }
+    setPhotoUrl(userProfile?.photoData || user?.photoURL || "");
     // Check if 2FA is already enabled. multiFactor() throws if the user object isn't a full
     // Firebase user (e.g. while auth is still restoring), so never let it take the page down.
     try {
@@ -122,19 +119,17 @@ const Settings = () => {
     const file = e.target.files?.[0];
     if (!file || !user) return;
 
-    setPhotoFile(file);
     setIsUploadingPhoto(true);
     const toastId = toast.loading("Uploading profile image...");
     try {
-      const storageRef = ref(storage, `avatars/${user.uid}/${file.name}`);
-      await uploadBytes(storageRef, file);
-      const url = await getDownloadURL(storageRef);
-      setPhotoUrl(url);
-      await updateProfile(user, { photoURL: url });
+      // Kept in the profile itself: the project has no file storage.
+      const photoData = await compressImage(file, { maxWidth: 256, maxBytes: 30 * 1024 });
+      await setDoc(doc(db, "users", user.uid), { photoData }, { merge: true });
+      setPhotoUrl(photoData);
       toast.success("Profile image updated!", { id: toastId });
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
-      toast.error("Failed to upload profile image", { id: toastId });
+      toast.error(error?.message || "Failed to upload profile image", { id: toastId });
     } finally {
       setIsUploadingPhoto(false);
     }
@@ -194,17 +189,17 @@ const Settings = () => {
   const handleSaveBranding = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (!/^#[0-9a-f]{6}$/i.test(primaryColor)) {
+      toast.error("Enter the colour as # and six letters or numbers, like #0A66C2.");
+      return;
+    }
     setIsSavingBranding(true);
 
     try {
       let logoUrl = userProfile?.branding?.logoUrl;
 
       if (logoFile) {
-        toast.loading("Uploading logo...", { id: "uploading-logo" });
-        const storageRef = ref(storage, `logos/${user.uid}/${logoFile.name}`);
-        await uploadBytes(storageRef, logoFile);
-        logoUrl = await getDownloadURL(storageRef);
-        toast.success("Logo uploaded!", { id: "uploading-logo" });
+        logoUrl = await compressBrandLogo(logoFile);
       }
 
       await setDoc(doc(db, "users", user.uid), {
@@ -659,7 +654,7 @@ const Settings = () => {
                   <Card className="flex-1 w-full border-slate-200/80 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900 rounded-2xl overflow-hidden">
                     <CardHeader className="pb-4">
                       <CardTitle className="text-lg font-bold text-slate-900 dark:text-white">Company Identity & Color Themes</CardTitle>
-                      <CardDescription className="text-sm">Customize the eSign interface logo and signature buttons for clients.</CardDescription>
+                      <CardDescription className="text-sm">Your logo and colour appear in the emails asking people to sign.</CardDescription>
                     </CardHeader>
                     <CardContent>
                       <form onSubmit={handleSaveBranding} className="space-y-6">
@@ -709,7 +704,7 @@ const Settings = () => {
                             </div>
                           </div>
                           <p className="text-xs text-muted-foreground leading-relaxed">
-                            This custom brand color will be applied to key workspace buttons and links visible to signers.
+                            Used for the button in the emails you send. Pick a dark colour, because the button text is white.
                           </p>
                         </div>
 
@@ -727,7 +722,7 @@ const Settings = () => {
                     <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Live Preview Simulator</div>
                     <Card className="border-slate-200/80 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900 rounded-2xl overflow-hidden p-5 text-left space-y-5">
                       <div className="border border-slate-100 dark:border-slate-800 rounded-xl p-3 bg-slate-50/50 dark:bg-slate-950/20 text-center font-bold text-xs text-slate-500">
-                        Signer Workspace Mock
+                        Signing invitation email
                       </div>
 
                       {/* Simulated signature button */}
@@ -749,7 +744,7 @@ const Settings = () => {
                           style={{ borderColor: primaryColor }}
                           className="border-2 border-dashed bg-slate-50 dark:bg-slate-950 p-4 rounded-xl text-center text-xs text-slate-400 font-mono"
                         >
-                          eSign Area Frame
+                          Document name
                         </div>
                       </div>
                     </Card>

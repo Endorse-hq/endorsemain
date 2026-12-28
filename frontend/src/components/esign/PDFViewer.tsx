@@ -54,8 +54,10 @@ interface PDFViewerProps {
   /** When true, a click on the page places a comment instead of a field. */
   commentMode?: boolean;
   onCommentPlace?: (pos: { page: number; x: number; y: number }) => void;
-  /** Just for looking at: no hints about placing fields. */
+  /** Just for looking at: no hints about placing fields, and fields stay where they are. */
   readOnly?: boolean;
+  /** With readOnly, called when someone taps a field. */
+  onItemClick?: (id: string) => void;
 }
 
 // Font data for PDFs that use the standard 14 fonts (Helvetica, Times…) without embedding them,
@@ -91,6 +93,7 @@ export const PDFViewer = ({
   commentMode = false,
   onCommentPlace,
   readOnly = false,
+  onItemClick,
 }: PDFViewerProps) => {
   const [numPages, setNumPages] = useState<number>(0);
   const [internalPage, setInternalPage] = useState(1);
@@ -318,6 +321,18 @@ export const PDFViewer = ({
         // Default box width & height
         const defaultWidth = 200 * displayScale;
         const defaultHeight = 80 * displayScale;
+
+        if (readOnly) {
+          const style = { left: `${item.x}%`, top: `${item.y}%`, transform: `translate(-50%, -50%) scale(${item.scale})`, zIndex: 10 };
+          const content = isImage(item.type) ? (
+            <img src={item.data} alt={onItemClick ? "Your field" : item.type} style={{ maxWidth: `${defaultWidth}px`, maxHeight: `${defaultHeight}px` }} draggable={false} />
+          ) : (
+            <span className="block whitespace-nowrap p-1 font-serif font-semibold text-slate-900" style={{ fontSize: `${16 * displayScale}px`, minWidth: `${textFieldWidth(item.data) * displayScale}px` }}>{item.data}</span>
+          );
+          return onItemClick ? (
+            <button key={item.id} type="button" data-item={item.id} className="absolute" style={style} onClick={(e) => { e.stopPropagation(); onItemClick(item.id); }}>{content}</button>
+          ) : <div key={item.id} data-item={item.id} className="absolute" style={style}>{content}</div>;
+        }
 
         return (
           <div

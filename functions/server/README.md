@@ -19,6 +19,7 @@ Firebase Auth stay on the free Spark plan; only the backend code moves.
    | `PAYSTACK_SECRET_KEY_LIVE`, `PAYSTACK_SECRET_KEY_TEST` | Paystack keys |
    | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe keys |
    | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Cloud API |
+   | `WHATSAPP_INVITE_TEMPLATE`, `WHATSAPP_CODE_TEMPLATE`, `WHATSAPP_TEMPLATE_LANGUAGE` | Optional: approved template names and language. Defaults: `document_signing_invite`, `signing_code`, `en_US` |
    | `ANTHROPIC_API_KEY` | For document summaries |
    | `CRON_SECRET` | Any long random string (protects the daily reminder job) |
 
@@ -28,6 +29,12 @@ Firebase Auth stay on the free Spark plan; only the backend code moves.
 6. Point webhooks at the new URLs:
    - Stripe / Paystack: `https://<your-project>.vercel.app/handlePaymentWebhook`
    - Meta WhatsApp: `https://<your-project>.vercel.app/whatsappWebhook`
+
+## Test everything on your own computer
+
+`node functions/server/dev.js` (from the repo root) starts the website, this server and a throwaway database, with
+ready-made test accounts. It never touches the live project; emails and WhatsApp codes are printed in the terminal.
+It needs Java 21 or newer and `npm install` in both `frontend` and `functions`.
 
 ## Run locally / on Render, Railway or a VPS
 

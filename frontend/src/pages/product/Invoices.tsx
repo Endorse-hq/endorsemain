@@ -68,7 +68,7 @@ export default function ProductInvoices() {
       faqs={[
         { q: "Is it free?", a: "Yes. Create an account and start making invoices straight away." },
         { q: "How do I send an invoice to my client?", a: "Click send and Endorse emails the PDF to your client with your message. You can also download the PDF and send it yourself on WhatsApp or by email." },
-        { q: "Where are my invoices saved?", a: "For now, invoices are saved in the browser on the device you create them on. Download a PDF of any invoice you want to keep a permanent copy of." },
+        { q: "Where are my invoices saved?", a: "Invoices are saved to your Endorse account, so you can open them on any device you sign in on." },
         { q: "Can my client pay online through the invoice?", a: "Not yet. Add your bank details or payment instructions in the notes, then mark the invoice as paid when the money arrives." },
       ]}
       closingTitle={<>Get your next invoice out <span className="text-[#FFC83D]">today</span>.</>}

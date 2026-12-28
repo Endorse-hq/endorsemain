@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/components/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,19 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import jsPDF from "jspdf";
 import { httpsCallable } from "@/lib/callable";
+import { toPng } from "@/lib/blogImage";
 import { functions } from "@/components/client";
+import {
+  browserInvoices,
+  compressLogo,
+  deleteInvoice,
+  deleteInvoices,
+  importBrowserInvoices,
+  markInvoicePaid,
+  nextInvoiceNumber,
+  saveInvoice,
+  useInvoices,
+} from "@/lib/invoices";
 import {
   Receipt,
   Plus,
@@ -114,24 +126,12 @@ const TABS: { id: "all" | "paid" | "pending" | "overdue"; label: string }[] = [
 export default function Invoices() {
   const { user, userProfile } = useAuth();
 
-  // Load invoices from localStorage (default to [] for new users)
-  const [invoices, setInvoices] = useState<Invoice[]>(() => {
-    try {
-      const saved = localStorage.getItem("endorse_user_invoices");
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Save to localStorage on change
-  useEffect(() => {
-    try {
-      localStorage.setItem("endorse_user_invoices", JSON.stringify(invoices));
-    } catch (err) {
-      console.error("Failed to save invoices to localStorage", err);
-    }
-  }, [invoices]);
+  const { invoices, loading, failed } = useInvoices(user?.uid);
+  const [inBrowser, setInBrowser] = useState(() => browserInvoices().length);
+  const [isImporting, setIsImporting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  // Kept until the invoice is saved, so trying again after a failure can't save it twice.
+  const newInvoiceIdRef = useRef<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<"all" | "paid" | "pending" | "overdue">("all");
   const [searchTerm, setSearchTerm] = useState("");
@@ -141,11 +141,9 @@ export default function Invoices() {
   const [emailBody, setEmailBody] = useState("");
   const [isSendingEmail, setIsSendingEmail] = useState(false);
 
-  // Your business details carry over from the last invoice you made.
-  const lastInvoice = invoices[0];
-  const [companyName, setCompanyName] = useState(lastInvoice?.companyName ?? user?.displayName ?? "");
-  const [companyAddress, setCompanyAddress] = useState(lastInvoice?.companyAddress ?? "");
-  const [companyTaxId, setCompanyTaxId] = useState(lastInvoice?.companyTaxId ?? "");
+  const [companyName, setCompanyName] = useState(user?.displayName ?? "");
+  const [companyAddress, setCompanyAddress] = useState("");
+  const [companyTaxId, setCompanyTaxId] = useState("");
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
 
   const [clientName, setClientName] = useState("");
@@ -157,7 +155,7 @@ export default function Invoices() {
   );
   const [taxRate, setTaxRate] = useState<number>(0);
   const [discount, setDiscount] = useState<number>(0);
-  const [notes, setNotes] = useState(lastInvoice?.notes ?? "");
+  const [notes, setNotes] = useState("");
 
   const [formItems, setFormItems] = useState<InvoiceItem[]>([
     { id: "1", description: "", quantity: 1, unitPrice: 0, amount: 0 },
@@ -171,6 +169,35 @@ export default function Invoices() {
       document.body.style.overflow = previous;
     };
   }, [showCreateModal, sendEmailModalInvoice]);
+
+  // Your business details carry over from the last invoice you made.
+  const detailsFilledRef = useRef(false);
+  const openCreateModal = () => {
+    const last = invoices[0];
+    if (last && !detailsFilledRef.current) {
+      setCompanyName(last.companyName ?? "");
+      setCompanyAddress(last.companyAddress ?? "");
+      setCompanyTaxId(last.companyTaxId ?? "");
+      setNotes(last.notes ?? "");
+    }
+    detailsFilledRef.current = true;
+    setShowCreateModal(true);
+  };
+
+  const showError = (what: string, err: any) => {
+    console.error(what, err);
+    toast.error(`${what} ${err?.code ? "Please try again." : err?.message ?? "Please try again."}`);
+  };
+
+  const handleImport = async () => {
+    if (!user?.uid) return;
+    setIsImporting(true);
+    const { moved, left } = await importBrowserInvoices(user.uid);
+    setIsImporting(false);
+    setInBrowser(left);
+    if (moved) toast.success(`${moved} invoice${moved === 1 ? "" : "s"} saved to your account.`);
+    if (left) toast.error(`${left} invoice${left === 1 ? "" : "s"} couldn't be saved. They're still in this browser, so you can try again.`);
+  };
 
   const currentCurrency = CURRENCIES.find((c) => c.code === currencyCode) || CURRENCIES[0];
 
@@ -213,19 +240,20 @@ export default function Invoices() {
     );
   };
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setCompanyLogo(reader.result as string);
-        toast.success("Logo added.");
-      };
-      reader.readAsDataURL(file);
+    e.target.value = "";
+    if (!file) return;
+    try {
+      setCompanyLogo(await compressLogo(file));
+      toast.success("Logo added.");
+    } catch (err: any) {
+      toast.error(err?.message || "This logo couldn't be added.");
     }
   };
 
-  const handleSaveInvoice = (status: "pending" | "draft" = "pending") => {
+  const handleSaveInvoice = async (status: "pending" | "draft" = "pending") => {
+    if (!user?.uid || isSaving) return;
     if (!clientName.trim() || !clientEmail.trim()) {
       toast.error("Add the client's name and email.");
       return;
@@ -235,9 +263,10 @@ export default function Invoices() {
       return;
     }
 
-    const nextNum = `INV-2026-${(invoices.length + 1).toString().padStart(3, "0")}`;
+    const nextNum = nextInvoiceNumber(invoices);
+    newInvoiceIdRef.current ??= `inv-${Date.now()}`;
     const newInvoice: Invoice = {
-      id: `inv-${Date.now()}`,
+      id: newInvoiceIdRef.current,
       number: nextNum,
       companyName: companyName.trim(),
       companyAddress: companyAddress.trim(),
@@ -260,7 +289,16 @@ export default function Invoices() {
       notes,
     };
 
-    setInvoices([newInvoice, ...invoices]);
+    setIsSaving(true);
+    try {
+      await saveInvoice(user.uid, newInvoice);
+    } catch (err) {
+      showError("Couldn't save the invoice.", err);
+      return;
+    } finally {
+      setIsSaving(false);
+    }
+    newInvoiceIdRef.current = null;
     setShowCreateModal(false);
     resetForm();
     toast.success(`Invoice ${nextNum} saved.`);
@@ -275,23 +313,35 @@ export default function Invoices() {
     setFormItems([{ id: "1", description: "", quantity: 1, unitPrice: 0, amount: 0 }]);
   };
 
-  const handleClearInvoices = () => {
-    if (!window.confirm(`Delete all ${invoices.length} invoices? This can't be undone.`)) return;
-    setInvoices([]);
-    localStorage.removeItem("endorse_user_invoices");
-    toast.info("All invoices deleted.");
+  const handleClearInvoices = async () => {
+    if (!user?.uid) return;
+    if (!window.confirm(`Delete all ${invoices.length} invoices from your account? This can't be undone.`)) return;
+    try {
+      await deleteInvoices(user.uid, invoices.map((inv) => inv.id));
+      toast.info("All invoices deleted.");
+    } catch (err) {
+      showError("Couldn't delete your invoices.", err);
+    }
   };
 
-  const handleMarkAsPaid = (id: string) => {
-    setInvoices(
-      invoices.map((inv) => (inv.id === id ? { ...inv, status: "paid" } : inv))
-    );
-    toast.success("Marked as paid.");
+  const handleMarkAsPaid = async (id: string) => {
+    if (!user?.uid) return;
+    try {
+      await markInvoicePaid(user.uid, id);
+      toast.success("Marked as paid.");
+    } catch (err) {
+      showError("Couldn't update the invoice.", err);
+    }
   };
 
-  const handleDeleteInvoice = (id: string) => {
-    setInvoices(invoices.filter((inv) => inv.id !== id));
-    toast.success("Invoice deleted.");
+  const handleDeleteInvoice = async (id: string) => {
+    if (!user?.uid) return;
+    try {
+      await deleteInvoice(user.uid, id);
+      toast.success("Invoice deleted.");
+    } catch (err) {
+      showError("Couldn't delete the invoice.", err);
+    }
   };
 
   const handleOpenEmailModal = (inv: Invoice) => {
@@ -309,7 +359,7 @@ export default function Invoices() {
 
     try {
       // The email function only accepts a plain "data:application/pdf;base64," URI.
-      const base64 = buildInvoicePdf(inv).output("datauristring").split(",")[1];
+      const base64 = (await buildInvoicePdf(inv)).output("datauristring").split(",")[1];
       const sendFn = httpsCallable(functions, "sendDocument");
       await sendFn({
         recipientEmail: inv.clientEmail,
@@ -343,8 +393,10 @@ export default function Invoices() {
   };
 
   // Brand blue (#2A6DF4), Helvetica throughout.
-  const buildInvoicePdf = (inv: Invoice) => {
+  const buildInvoicePdf = async (inv: Invoice) => {
     const doc = new jsPDF();
+    // The logo is stored as WebP, which jsPDF can't always read. An unreadable logo shouldn't stop the invoice.
+    const logo = inv.companyLogo ? await toPng(inv.companyLogo, 600, 300).catch(() => null) : null;
     // jsPDF's built-in Helvetica only has Western European characters, so symbols like ₦, GH₵ and ₹
     // would print as garbage; use the currency code ("NGN 1,000.00") for those instead.
     const rawSym = inv.currencySymbol || "$";
@@ -362,7 +414,15 @@ export default function Invoices() {
 
     doc.setFontSize(11);
     doc.setFont("helvetica", "normal");
-    doc.text("INVOICE", 195, 22, { align: "right" });
+    if (logo) {
+      const { width, height } = doc.getImageProperties(logo);
+      const fit = Math.min(44 / width, 20 / height);
+      const w = width * fit;
+      const h = height * fit;
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(195 - w - 4, 18 - h / 2 - 2, w + 4, h + 4, 2, 2, "F");
+      doc.addImage(logo, "PNG", 195 - w - 2, 18 - h / 2, w, h);
+    } else doc.text("INVOICE", 195, 22, { align: "right" });
 
     // Company & Client Details Section
     doc.setTextColor(30, 41, 59);
@@ -460,8 +520,13 @@ export default function Invoices() {
     return doc;
   };
 
-  const handleDownloadPDF = (inv: Invoice) => {
-    buildInvoicePdf(inv).save(`${inv.number}.pdf`);
+  const handleDownloadPDF = async (inv: Invoice) => {
+    try {
+      (await buildInvoicePdf(inv)).save(`${inv.number}.pdf`);
+    } catch (err) {
+      console.error("Could not build the invoice PDF:", err);
+      toast.error("Couldn't create the PDF. Please try again.");
+    }
   };
 
   const filteredInvoices = invoices.filter((inv) => {
@@ -504,7 +569,7 @@ export default function Invoices() {
             <h1 className="font-display text-2xl md:text-3xl font-extrabold tracking-tight text-foreground">Invoices</h1>
             <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
               Create an invoice, email it to your client as a PDF, and mark it paid when the money arrives.
-              Invoices are saved in this browser, so download a PDF of anything you need to keep.
+              Invoices are saved to your account, so you can open them on any device.
             </p>
           </div>
 
@@ -517,12 +582,23 @@ export default function Invoices() {
                 Delete all
               </button>
             )}
-            <Button size="lg" className="h-12 w-full rounded-xl font-bold sm:w-auto bg-[#0A66C2] hover:bg-[#08519c] text-white shadow-sm" onClick={() => setShowCreateModal(true)}>
+            <Button size="lg" className="h-12 w-full rounded-xl font-bold sm:w-auto bg-[#0A66C2] hover:bg-[#08519c] text-white shadow-sm" onClick={openCreateModal} disabled={loading || failed}>
               <Plus className="h-4 w-4" />
               New Invoice
             </Button>
           </div>
         </div>
+
+        {inBrowser > 0 && (
+          <div className="flex flex-col gap-3 rounded-2xl border border-[#0A66C2]/20 bg-[#0A66C2]/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-foreground">
+              {inBrowser === 1 ? "1 invoice is" : `${inBrowser} invoices are`} saved only in this browser. If {inBrowser === 1 ? "it's" : "they're"} yours, save {inBrowser === 1 ? "it" : "them"} to your account.
+            </p>
+            <Button className="h-10 shrink-0 rounded-xl bg-[#0A66C2] text-white hover:bg-[#08519c]" onClick={handleImport} disabled={isImporting}>
+              {isImporting ? "Saving…" : "Save to my account"}
+            </Button>
+          </div>
+        )}
 
         <Card className="overflow-hidden border-border/70">
           <CardContent className="p-0">
@@ -612,16 +688,20 @@ export default function Invoices() {
               </div>
               <div className="space-y-1">
                 <h3 className="font-display text-base font-semibold text-foreground">
-                  {invoices.length === 0 ? "No invoices yet" : "No invoices match your filters"}
+                  {loading ? "Loading your invoices…" : failed ? "We couldn't load your invoices" : invoices.length === 0 ? "No invoices yet" : "No invoices match your filters"}
                 </h3>
                 <p className="text-sm leading-relaxed text-muted-foreground">
-                  {invoices.length === 0
+                  {loading
+                    ? "This won't take long."
+                    : failed
+                    ? "Check your internet connection and refresh the page."
+                    : invoices.length === 0
                     ? "Your invoices will show up here, with what's been paid and what's still owed."
                     : "Try a different search or another tab."}
                 </p>
               </div>
               <div className="flex w-full flex-col items-stretch justify-center gap-3 pt-1 sm:w-auto sm:flex-row sm:items-center">
-                <Button className="h-11 rounded-xl font-bold bg-[#0A66C2] hover:bg-[#08519c] text-white shadow-sm" onClick={() => setShowCreateModal(true)}>
+                <Button className="h-11 rounded-xl font-bold bg-[#0A66C2] hover:bg-[#08519c] text-white shadow-sm" onClick={openCreateModal} disabled={loading || failed}>
                   <Plus className="h-4 w-4" /> New invoice
                 </Button>
               </div>
@@ -974,8 +1054,8 @@ export default function Invoices() {
                 <Button variant="outline" className="h-11 rounded-xl" onClick={() => setShowCreateModal(false)}>
                   Cancel
                 </Button>
-                <Button className="h-11 rounded-xl font-bold bg-[#0A66C2] hover:bg-[#08519c] text-white shadow-sm" onClick={() => handleSaveInvoice("pending")}>
-                  Save invoice
+                <Button className="h-11 rounded-xl font-bold bg-[#0A66C2] hover:bg-[#08519c] text-white shadow-sm" onClick={() => handleSaveInvoice("pending")} disabled={isSaving}>
+                  {isSaving ? "Saving…" : "Save invoice"}
                 </Button>
               </div>
             </div>

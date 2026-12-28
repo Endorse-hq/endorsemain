@@ -52,6 +52,7 @@ const Auth = () => {
   const navigate = useNavigate();
   const { user, userProfile } = useAuth();
   const inviteToken = searchParams.get('inviteToken');
+  const invitationHandled = useRef(false);
 
   // Check for Firebase Auth Action parameters (Reset Password)
   const mode = searchParams.get("mode");
@@ -109,7 +110,13 @@ const Auth = () => {
     }
 
     if (user && user.emailVerified) {
-      if (inviteToken && !userProfile?.teamId) {
+      if (inviteToken && !userProfile) return; // Wait for the profile, to know if they're already in a team.
+      if (inviteToken && invitationHandled.current) return;
+      if (inviteToken) invitationHandled.current = true;
+      if (inviteToken && userProfile?.teamId) {
+        toast.error("You're already in a team, so you can't join another one. Ask your current team's admin to remove you first, then open the invitation again.", { duration: 10000 });
+        navigate('/team?tab=members', { replace: true });
+      } else if (inviteToken) {
         const acceptInvite = httpsCallable(functions, 'acceptTeamInvite');
         // toast.promise() returns sonner's toast id (with .unwrap()), not a Promise,
         // so keep a handle on the call itself to run the redirect once it settles.

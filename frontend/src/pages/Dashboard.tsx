@@ -24,6 +24,7 @@ import {
   SigningProgress,
   SigningRecord,
   removeSentDocument,
+  statusText,
 } from '@/components/agreements/documentTracking';
 import { signingLink } from '@/components/agreements/signingUtils';
 import { AuditTrail } from '@/components/agreements/AuditTrail';
@@ -83,8 +84,19 @@ import {
   ArrowRight,
   CheckCircle2,
   MessageCircle,
+  Receipt,
 } from 'lucide-react';
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -94,6 +106,17 @@ import {
 } from '@/components/ui/dropdown-menu';
 // Lazy load heavy components to reduce initial bundle size
 const PDFViewer = lazy(() => import('@/components/esign/PDFViewer').then(module => ({ default: module.PDFViewer })));
+
+/** Firestore writes wait forever when the connection drops, so give up after a while. */
+const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
+const SAVE_FIELDS_TIMEOUT_MS = 10_000;
+const SAVE_FILE_TIMEOUT_MS = 60_000; // The first save uploads the whole PDF.
 
 interface SignaturePosition {
   x: number;
@@ -170,13 +193,23 @@ const Dashboard = () => {
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [openingDraftId, setOpeningDraftId] = useState<string | null>(null);
   const skipNextSaveRef = useRef(false);
+  // The placedItems array that was last saved; a different one means there are unsaved changes.
+  const savedItemsRef = useRef<unknown[] | null>(null);
+  // The first save of the open document, which resolves to its draft id (null if it failed).
+  const pendingDraftRef = useRef<Promise<string | null> | null>(null);
+  const finishedRef = useRef(false);
+  // Changes whenever a document is opened or closed, so slow saves can't touch the wrong one.
+  const editorSessionRef = useRef(0);
+  const [isLeaving, setIsLeaving] = useState(false);
+  const [showLeavePrompt, setShowLeavePrompt] = useState(false);
+  useEffect(() => () => { editorSessionRef.current++; }, []);
   const [notifications, setNotifications] = useState<any[]>([]);
   // Same live source as the Send for Signature page, so the counts and the list always match.
   const { sent, received, signedByMe, loading: loadingDocs } = useSignatureDocuments(user?.email);
   const recentDocs = sent.slice(0, 5);
   const stats = {
     waitingOnYou: received.length,
-    awaiting: sent.filter((r) => !isSigned(r)).length,
+    awaiting: sent.filter((r) => r.status === 'pending').length,
     completed: sent.filter(isSigned).length,
     total: sent.length,
   };
@@ -307,7 +340,11 @@ const Dashboard = () => {
     }
   };
 
-  const startDraft = async (file: File) => {
+  const startDraft = (file: File) => {
+    editorSessionRef.current++;
+    finishedRef.current = false;
+    savedItemsRef.current = null;
+    pendingDraftRef.current = null;
     setDraftId(null);
     if (!user?.uid) return;
     if (file.size > MAX_DRAFT_BYTES) {
@@ -315,13 +352,23 @@ const Dashboard = () => {
       toast.info("This file is too large to save as a draft. Finish it in one go, or use a smaller file.");
       return;
     }
+    pendingDraftRef.current = createDraftFor(user.uid, file);
+  };
+
+  const createDraftFor = async (uid: string, file: File): Promise<string | null> => {
+    const session = editorSessionRef.current;
     setSaveState('saving');
     try {
-      setDraftId(await createDraft(user.uid, file));
-      setSaveState('saved');
+      const id = await createDraft(uid, file);
+      if (session === editorSessionRef.current) {
+        setDraftId(id);
+        setSaveState('saved');
+      }
+      return id;
     } catch (err) {
       console.warn('Could not save draft:', err);
-      setSaveState('error');
+      if (session === editorSessionRef.current) setSaveState('error');
+      return null;
     }
   };
 
@@ -335,7 +382,10 @@ const Dashboard = () => {
     setSaveState('saving');
     const timer = setTimeout(() => {
       saveDraftItems(draftId, placedItems)
-        .then((ok) => setSaveState(ok ? 'saved' : 'error'))
+        .then((ok) => {
+          if (ok) savedItemsRef.current = placedItems;
+          setSaveState(ok ? 'saved' : 'error');
+        })
         .catch((err) => {
           console.warn('Draft autosave failed:', err);
           setSaveState('error');
@@ -357,6 +407,7 @@ const Dashboard = () => {
 
   /** The document is finished (downloaded or sent), so it's no longer a draft. */
   const finishDraft = () => {
+    finishedRef.current = true;
     const id = draftIdRef.current;
     if (!id) return;
     setDraftId(null);
@@ -368,11 +419,16 @@ const Dashboard = () => {
     setOpeningDraftId(d.id);
     try {
       const file = await loadDraftFile(d);
+      const items = d.placedItems ?? [];
+      editorSessionRef.current++;
+      finishedRef.current = false;
+      pendingDraftRef.current = null;
+      savedItemsRef.current = items;
       skipNextSaveRef.current = true;
       setPdfFile(file);
       setSignature(null);
       setInitials(null);
-      setPlacedItems(d.placedItems ?? []);
+      setPlacedItems(items);
       setDraftId(d.id);
       setSaveState('saved');
     } catch (err) {
@@ -523,13 +579,54 @@ const Dashboard = () => {
     }
   };
 
-  const handleReset = () => {
-    // Save the latest fields straight away rather than waiting for the autosave timer.
-    const id = draftIdRef.current;
-    if (id) {
-      saveDraftItems(id, placedItems).catch((err) => console.warn('Could not save draft on close:', err));
-      toast.success('Saved to your drafts. Continue any time from the dashboard.');
+  /** Saves anything not saved yet. Returns false if the draft couldn't be saved. */
+  const saveBeforeLeaving = async (): Promise<boolean> => {
+    if (finishedRef.current) return true; // Already downloaded or sent, so not a draft any more.
+    if (draftIdRef.current && savedItemsRef.current === placedItems) return true;
+    if (!pdfFile || !user?.uid || !navigator.onLine) return false;
+    try {
+      let id = draftIdRef.current;
+      if (!id) {
+        if (pdfFile.size > MAX_DRAFT_BYTES) return false;
+        // Wait for the first save if it's still running; if it failed, try once more.
+        id = pendingDraftRef.current ? await withTimeout(pendingDraftRef.current, SAVE_FILE_TIMEOUT_MS) : null;
+        if (!id) {
+          pendingDraftRef.current = createDraftFor(user.uid, pdfFile);
+          id = await withTimeout(pendingDraftRef.current, SAVE_FILE_TIMEOUT_MS);
+        }
+        if (!id) return false;
+      }
+      const ok = await withTimeout(saveDraftItems(id, placedItems), SAVE_FIELDS_TIMEOUT_MS);
+      if (ok) savedItemsRef.current = placedItems;
+      return ok;
+    } catch (err) {
+      console.warn('Could not save draft before leaving:', err);
+      return false;
     }
+  };
+
+  /** Cancel: keep the document as a draft and go back to the dashboard. */
+  const handleCancel = async () => {
+    if (isLeaving) return;
+    const session = editorSessionRef.current;
+    setIsLeaving(true);
+    const saved = await saveBeforeLeaving();
+    // The browser's back button may have been used while this was saving.
+    if (session !== editorSessionRef.current) return;
+    setIsLeaving(false);
+    if (!saved) {
+      setSaveState('error');
+      setShowLeavePrompt(true);
+      return;
+    }
+    if (!finishedRef.current) toast.success('Saved to your drafts. Continue any time from the dashboard.');
+    closeEditor();
+  };
+
+  const closeEditor = () => {
+    editorSessionRef.current++;
+    pendingDraftRef.current = null;
+    setShowLeavePrompt(false);
     setDraftId(null);
     setSaveState('idle');
     setPdfFile(null);
@@ -538,6 +635,8 @@ const Dashboard = () => {
     setPlacedItems([]);
     setActiveStampType(null);
     setIsPlacingSignature(false);
+    // The editor is part of /dashboard, so replace the entry to leave the back button's history alone.
+    navigate('/dashboard', { replace: true });
   };
 
   const handleSignOut = async () => {
@@ -631,12 +730,11 @@ const Dashboard = () => {
               Finish Document
             </button>
             <button
-              onClick={handleReset}
-              className="flex h-10 w-10 items-center justify-center hover:bg-white/10 rounded-full transition-colors text-white/80 hover:text-white"
-              title="Close editor"
-              aria-label="Close editor"
+              onClick={handleCancel}
+              disabled={isLeaving}
+              className="min-h-[40px] whitespace-nowrap rounded-full border border-white/70 px-3 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-70 sm:px-5"
             >
-              <X className="w-5 h-5" />
+              {isLeaving ? 'Saving…' : 'Cancel'}
             </button>
           </div>
         </header>
@@ -801,7 +899,7 @@ const Dashboard = () => {
             footer={
               <button
                 className="flex flex-col items-center gap-1.5 group mt-auto"
-                onClick={handleReset}
+                onClick={handleCancel}
               >
                 <div className="w-9 h-9 rounded-full hover:bg-red-50 flex items-center justify-center transition-colors">
                   <X className="w-5 h-5 text-red-500" />
@@ -878,6 +976,24 @@ const Dashboard = () => {
             Copyright © {new Date().getFullYear()} Endorse, Inc. All rights reserved
           </div>
         </footer>
+
+        {/* Block edits while Cancel is saving, so nothing changes after the save. */}
+        {isLeaving && <div className="fixed inset-0 z-[55] cursor-wait" aria-hidden="true" />}
+
+        <AlertDialog open={showLeavePrompt} onOpenChange={setShowLeavePrompt}>
+          <AlertDialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-lg">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Your latest changes couldn't be saved. If you leave now, you may lose them.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Stay</AlertDialogCancel>
+              <AlertDialogAction className="bg-[#0A66C2] text-white hover:bg-[#08519c]" onClick={closeEditor}>Leave</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* Finish: download, or send to others to sign */}
         {showFinishChoice && (
@@ -1071,8 +1187,8 @@ const Dashboard = () => {
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" aria-label="Account menu" className="flex h-10 items-center gap-2 pl-0 hover:bg-transparent md:hover:bg-accent">
                   <div className="w-8 h-8 rounded-full bg-accent flex items-center justify-center overflow-hidden border border-border ml-2">
-                    {user?.photoURL ? (
-                      <img src={user.photoURL} alt="User" className="w-full h-full object-cover" />
+                    {userProfile?.photoData || user?.photoURL ? (
+                      <img src={userProfile?.photoData || user?.photoURL || ''} alt="User" className="w-full h-full object-cover" />
                     ) : (
                       <span className="font-medium text-xs text-accent-foreground">
                         {initialsOf(user?.displayName || userProfile?.displayName, user?.email)}
@@ -1235,6 +1351,21 @@ const Dashboard = () => {
                       <CardDescription>Upload your logo and set theme colors.</CardDescription>
                     </CardHeader>
                   </Card>
+                  {[
+                    { to: '/team?view=team', icon: FileText, title: 'Shared documents', text: 'Documents you and your teammates have shared with the team.' },
+                    { to: '/team?tab=templates&view=team', icon: FileSignature, title: 'Shared templates', text: 'Agreements your whole team can use.' },
+                    { to: '/team?tab=members', icon: Users, title: 'Teammates', text: 'Invite people and see who is on your team.' },
+                    { to: '/invoices', icon: Receipt, title: 'Invoices', text: 'Create, send and keep track of invoices.' },
+                  ].map(({ to, icon: Icon, title, text }) => (
+                    <Link key={to} to={to} className="group rounded-lg border bg-card p-6 shadow-sm transition-colors hover:border-primary/50">
+                      <span className="flex items-center justify-between">
+                        <span className="rounded-lg bg-[#0A66C2]/10 p-2 text-[#0A66C2] transition-colors group-hover:bg-[#0A66C2] group-hover:text-white"><Icon className="h-5 w-5" /></span>
+                        <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-1" />
+                      </span>
+                      <span className="mt-4 block text-base font-semibold">{title}</span>
+                      <span className="mt-1.5 block text-sm text-muted-foreground">{text}</span>
+                    </Link>
+                  ))}
                 </div>
               </div>
             )}
@@ -1257,7 +1388,10 @@ const Dashboard = () => {
                   {drafts.map((d) => (
                     <li key={d.id} className="flex items-center justify-between gap-3 p-3 md:px-6 md:py-4">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-gray-900">{d.name}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="truncate text-sm font-medium text-gray-900">{d.name}</p>
+                          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">Draft</span>
+                        </div>
                         <p className="text-xs text-gray-500">
                           Edited {editedAgo(d.updatedAt)}
                           {d.placedItems?.length ? ` · ${d.placedItems.length} field${d.placedItems.length === 1 ? '' : 's'} placed` : ''}
@@ -1422,7 +1556,7 @@ const Dashboard = () => {
               <div className="p-4 border-b flex justify-between items-start gap-3">
                 <div className="min-w-0">
                   <h3 className="truncate font-bold">{r?.name ?? 'Document'}</h3>
-                  {r && <p className="truncate text-xs text-slate-500">To {displayName(r)}{isSigned(r) ? ` · Signed ${formatDate(r.signedAt)}` : ' · Awaiting signature'}</p>}
+                  {r && <p className="truncate text-xs text-slate-500">To {displayName(r)} · {statusText(r)}</p>}
                 </div>
                 <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" aria-label="Close" onClick={() => setTrackingId(null)}>
                   <X className="w-4 h-4 text-black" />
@@ -1446,12 +1580,12 @@ const Dashboard = () => {
                     )}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-slate-50 px-5 py-3">
-                    {!isSigned(r) ? (
+                    {r.status === 'pending' ? (
                       <div className="flex flex-wrap gap-2">
                         <Button variant="outline" size="sm" className="text-xs" onClick={() => sendReminder(r)}>
                           <Send className="mr-1.5 h-3.5 w-3.5" /> Send reminder
                         </Button>
-                        <Button
+                        {!r.signers && <Button
                           variant="outline"
                           size="sm"
                           className="text-xs"
@@ -1461,7 +1595,7 @@ const Dashboard = () => {
                           }}
                         >
                           <Copy className="mr-1.5 h-3.5 w-3.5" /> Copy link
-                        </Button>
+                        </Button>}
                       </div>
                     ) : <span />}
                     <Button asChild size="sm" className="bg-[#0A66C2] text-xs text-white hover:bg-[#08519c]">

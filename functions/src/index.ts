@@ -5,9 +5,17 @@ import { getTransporter, senderAddress } from "./mailer";
 import { isVerifiedAdmin } from "./admins";
 import { hasActivePaidPlan, hasPaidAccess, isTeamPlan, teamHasBusiness, TEAM_PROVIDER } from "./entitlements";
 import { teamInviteEmail } from "./emails/teamInvite";
+import { advancesDelivery, codePayload, invitePayload, sendWhatsAppMessage, whatsAppErrorSummary } from "./whatsapp";
 import * as crypto from "crypto";
 import { defineSecret } from "firebase-functions/params";
 import axios from "axios";
+import {
+  APP_URL, FREE_DOCUMENT_LIMIT, auditEntry, canonicalJson, consumeSendQuota, emailButton, emailShell, escapeHtml,
+  getWhatsAppCredentials, gmailEmail, gmailPassword, signingInviteEmail, whatsappAccessToken, whatsappPhoneNumberId,
+} from "./shared";
+import { type Signer, isMultiSigner, markSignerViewed, multiSignerHash, signerContact, signerFor, signerLabel } from "./signing";
+
+export { createSharedDocument, submitSignature, remindSigners, cancelDocument } from "./signing";
 import Anthropic from "@anthropic-ai/sdk";
 import { Stripe } from "stripe";
 import { PrismaClient } from "@prisma/client";
@@ -27,45 +35,18 @@ if (admin.apps.length === 0) {
 // --- EMAIL CONFIGURATION ---
 // For Gmail, use an App Password: https://myaccount.google.com/apppasswords
 // Credentials are now stored securely using Firebase Secrets.
-const gmailEmail = defineSecret("GMAIL_EMAIL");
-const gmailPassword = defineSecret("GMAIL_PASSWORD");
 const paystackSecretKeyTest = defineSecret("PAYSTACK_SECRET_KEY_TEST");
 const paystackSecretKeyLive = defineSecret("PAYSTACK_SECRET_KEY_LIVE");
 const stripeSecretKey = defineSecret("STRIPE_SECRET_KEY");
 const stripeWebhookSecret = defineSecret("STRIPE_WEBHOOK_SECRET");
 
 // --- WHATSAPP BUSINESS API CONFIGURATION ---
-const whatsappAccessToken = defineSecret("WHATSAPP_ACCESS_TOKEN");
-const whatsappPhoneNumberId = defineSecret("WHATSAPP_PHONE_NUMBER_ID");
-
 // --- CLAUDE (document summaries) ---
 const anthropicApiKey = defineSecret("ANTHROPIC_API_KEY");
 
-// Escapes user-controlled strings before they're interpolated into HTML email
-// bodies, since filenames/display names are attacker-controlled input.
-function escapeHtml(value: unknown): string {
-  return String(value ?? "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
-  }[c] as string));
-}
-
-const APP_URL = "https://use-endorse.com"; // e-ndorse.online must keep working for links already sent
 
 
-// Per-user daily cap on emails/messages the app sends on someone's behalf, so a compromised or
-// malicious account can't use our Gmail / WhatsApp sender to spam people.
-const DAILY_SEND_LIMIT = 50;
-async function consumeSendQuota(uid: string, count = 1): Promise<void> {
-  const day = new Date().toISOString().slice(0, 10);
-  const ref = admin.firestore().collection("send_quota").doc(`${uid}_${day}`);
-  await admin.firestore().runTransaction(async (tx) => {
-    const used = ((await tx.get(ref)).data()?.count as number) || 0;
-    if (used + count > DAILY_SEND_LIMIT) {
-      throw new HttpsError("resource-exhausted", `Daily sending limit reached (${DAILY_SEND_LIMIT}). Please try again tomorrow.`);
-    }
-    tx.set(ref, { count: used + count, uid, day, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-  });
-}
+
 
 interface InvitePayload {
   documentId: string;
@@ -401,17 +382,6 @@ If you weren't expecting this, you can ignore it.`,
   }
 });
 
-const emailShell = (inner: string) => `
-  <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 10px; background-color: #ffffff;">
-    <div style="margin-bottom: 20px;"><img src="${APP_URL}/favicon.svg" alt="Endorse" width="44" /></div>
-    ${inner}
-    <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0 12px;" />
-    <p style="font-size: 12px; color: #94a3b8;">Sent with Endorse &middot; use-endorse.com</p>
-  </div>`;
-
-const emailButton = (href: string, label: string) =>
-  `<p style="margin: 28px 0;"><a href="${href}" style="background-color: #0A66C2; color: #ffffff; padding: 12px 26px; text-decoration: none; font-weight: bold; border-radius: 8px; display: inline-block; font-size: 15px;">${label}</a></p>`;
-
 // Emails paid users three days before their 30 days run out, once per period.
 export const remindPlanExpiry = onSchedule(
   { schedule: "every day 09:00", timeZone: "Africa/Lagos", secrets: [gmailEmail, gmailPassword] },
@@ -477,7 +447,7 @@ export const sendAgreementInvite = onCall({ secrets: [gmailEmail, gmailPassword]
     throw new HttpsError("failed-precondition", "This document has no recipient.");
   }
   if (docData.status !== "pending") {
-    throw new HttpsError("failed-precondition", "This document has already been signed.");
+    throw new HttpsError("failed-precondition", docData.status === "cancelled" ? "This document was cancelled." : "This document has already been signed.");
   }
   if (docData.creditOk === false) {
     throw new HttpsError("failed-precondition", "This document hasn't been counted against your plan yet.");
@@ -485,29 +455,10 @@ export const sendAgreementInvite = onCall({ secrets: [gmailEmail, gmailPassword]
 
   await consumeSendQuota(request.auth.uid);
 
-  const documentLink = `${APP_URL}/sign/${documentId}`;
-  const senderName = String(docData.senderName || docData.adminName || docData.ownerEmail);
-  const recipientName = docData.recipientName || docData.studentName || "";
-  const message = typeof docData.message === "string" ? docData.message.slice(0, 1000) : "";
-
   try {
-    await getTransporter().sendMail({
-      from: `"${senderName.replace(/["\r\n]/g, "")} via Endorse" <${senderAddress()}>`,
-      replyTo: docData.ownerEmail,
-      to: docData.recipientEmail,
-      subject: `${senderName} sent you "${docData.name}" to sign`,
-      text: `Hi${recipientName ? ` ${recipientName}` : ""},\n\n${senderName} (${docData.ownerEmail}) has asked you to review and sign "${docData.name}".${message ? `\n\nTheir note:\n${message}` : ""}\n\nOpen the document:\n${documentLink}\n\nSign in or create a free Endorse account with ${docData.recipientEmail} to sign it.\n\nEndorse`,
-      html: emailShell(`
-        <p style="font-size: 15px; color: #0f172a;">Hi${recipientName ? ` <strong>${escapeHtml(recipientName)}</strong>` : ""},</p>
-        <p style="font-size: 15px; color: #334155; line-height: 1.6;"><strong>${escapeHtml(senderName)}</strong> (${escapeHtml(docData.ownerEmail)}) has asked you to review and sign:</p>
-        <div style="background-color: #f8fafc; border-left: 4px solid #FFC83D; padding: 12px 16px; margin: 16px 0; border-radius: 4px;">
-          <p style="margin: 0; font-weight: bold; color: #0f172a;">${escapeHtml(docData.name)}</p>
-        </div>
-        ${message ? `<p style="font-size: 14px; color: #475569; line-height: 1.6; white-space: pre-line;"><em>&ldquo;${escapeHtml(message)}&rdquo;</em></p>` : ""}
-        ${emailButton(documentLink, "Review &amp; sign")}
-        <p style="font-size: 13px; color: #64748b;">You'll be asked to sign in or create a free Endorse account using <strong>${escapeHtml(docData.recipientEmail)}</strong>.</p>
-      `),
-    });
+    await getTransporter().sendMail(await signingInviteEmail(documentId, docData, {
+      name: docData.recipientName || docData.studentName || "", email: docData.recipientEmail,
+    }));
 
     return { success: true };
   } catch (error: any) {
@@ -535,6 +486,7 @@ export const notifyAgreementSigned = onCall({ secrets: [gmailEmail, gmailPasswor
   }
 
   const callerEmail = request.auth.token.email;
+  if (isMultiSigner(docData)) return { success: true }; // submitSignature sends these emails itself.
   const isWhatsAppSigner = request.auth.uid === `whatsapp-signer-${documentId}`;
   const isParty =
     isWhatsAppSigner ||
@@ -598,29 +550,6 @@ export const notifyAgreementSigned = onCall({ secrets: [gmailEmail, gmailPasswor
 
 const VERIFY_URL = `${APP_URL}/verify`;
 
-function requestContext(raw: any): { ip: string; userAgent: string } {
-  const headers = raw?.headers || {};
-  const forwarded = String(headers["x-forwarded-for"] || "").split(",")[0].trim();
-  const ip = String(headers["x-real-ip"] || "").trim() || forwarded || raw?.ip || raw?.socket?.remoteAddress || "unknown";
-  const userAgent = String(headers["user-agent"] || "unknown").slice(0, 500);
-  return { ip, userAgent };
-}
-
-/** JSON with sorted keys and timestamps as milliseconds, so the same data always hashes the same. */
-function canonicalJson(value: any): string {
-  if (value === null || value === undefined) return "null";
-  if (value instanceof admin.firestore.Timestamp) return JSON.stringify(value.toMillis());
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (typeof value === "object") {
-    return `{${Object.keys(value)
-      .filter((k) => value[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
 /** SHA-256 of the signed document: original file or text, signature, placements, signer and signing time. */
 function computeDocumentHash(documentId: string, d: admin.firestore.DocumentData): string {
   const payload = canonicalJson({
@@ -642,25 +571,12 @@ type DocRole = "owner" | "signer" | "admin" | null;
 function roleFor(auth: any, documentId: string, d: admin.firestore.DocumentData): DocRole {
   if (!auth) return null;
   const email = auth.token?.email as string | undefined;
-  if (auth.uid === `whatsapp-signer-${documentId}`) return "signer";
+  if (auth.uid === `whatsapp-signer-${documentId}` || signerFor(auth, documentId, d)) return "signer";
   if (email && auth.token?.email_verified && d.recipientEmail && email.toLowerCase() === d.recipientEmail) return "signer";
   if (email && email === d.ownerEmail) return "owner";
   if (isVerifiedAdmin(auth)) return "admin";
   return null;
 }
-
-const auditEntry = (type: string, request: any, extra: Record<string, unknown> = {}) => {
-  const { ip, userAgent } = requestContext(request.rawRequest);
-  return {
-    type,
-    at: admin.firestore.FieldValue.serverTimestamp(),
-    ip,
-    userAgent,
-    uid: request.auth?.uid ?? null,
-    email: request.auth?.token?.email ?? null,
-    ...extra,
-  };
-};
 
 // Records "created" (by the sender) or "opened" (by the signer) on a document's audit trail.
 export const recordDocumentEvent = onCall({ cors: true }, async (request) => {
@@ -691,8 +607,10 @@ export const recordDocumentEvent = onCall({ cors: true }, async (request) => {
     const at = o.get("at") as admin.firestore.Timestamp | undefined;
     return o.get("uid") === request.auth!.uid && at && Date.now() - at.toMillis() < 30 * 60 * 1000;
   });
-  if (!recent) await audit.add(auditEntry("opened", request));
-  if (!d.viewedAt) await ref.update({ viewedAt: admin.firestore.FieldValue.serverTimestamp() });
+  const signer = signerFor(request.auth, documentId, d);
+  if (!recent) await audit.add(auditEntry("opened", request, signer ? { signerId: signer.id, signerName: signerLabel(signer) } : {}));
+  if (signer) await markSignerViewed(ref, signer);
+  else if (!d.viewedAt) await ref.update({ viewedAt: admin.firestore.FieldValue.serverTimestamp() });
   return { success: true };
 });
 
@@ -747,11 +665,16 @@ export const verifyDocument = onCall({ cors: true }, async (request) => {
   if (found.empty) return { found: false };
   const docSnap = found.docs[0];
   const d = docSnap.data();
+  const multi = isMultiSigner(d);
+  const signatures = multi ? await docSnap.ref.collection("signatures").get() : null;
+  const actual = signatures
+    ? multiSignerHash(docSnap.id, d, Object.fromEntries(signatures.docs.map((x) => [x.id, x.data()])))
+    : computeDocumentHash(docSnap.id, d);
   const iso = (ts: any) => (ts?.toDate ? ts.toDate().toISOString() : null);
 
   return {
     found: true,
-    intact: computeDocumentHash(docSnap.id, d) === hash,
+    intact: actual === hash,
     documentId: docSnap.id,
     name: d.name ?? "Untitled document",
     senderName: d.senderName || d.adminName || null,
@@ -761,6 +684,9 @@ export const verifyDocument = onCall({ cors: true }, async (request) => {
     sentAt: iso(d.createdAt),
     signedAt: iso(d.signedAt),
     sealedAt: iso(d.sealedAt),
+    ...(multi ? {
+      signers: (d.signers as Signer[]).map((x) => ({ name: x.name || null, contact: maskContact(signerContact(x)), channel: x.channel, signedAt: iso(x.signedAt) })),
+    } : {}),
   };
 });
 
@@ -982,7 +908,6 @@ const requirePlan = (planId: unknown): string => {
 };
 
 // Free accounts get this many documents in total (signed-and-downloaded or sent for signature).
-const FREE_DOCUMENT_LIMIT = 3;
 // Each payment buys this many days of the paid plan. There are no automatic renewals.
 const PLAN_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1308,7 +1233,7 @@ export const removeTeamMember = onCall({ cors: true }, async (request) => {
   const memberRef = teamRef.collection("members").doc(memberId);
   const userRef = db.collection("users").doc(memberId);
 
-  return db.runTransaction(async (tx) => {
+  const result = await db.runTransaction(async (tx) => {
     const [remover, member, team, userSnap] = await Promise.all([
       tx.get(teamRef.collection("members").doc(removerUid)),
       tx.get(memberRef),
@@ -1332,8 +1257,20 @@ export const removeTeamMember = onCall({ cors: true }, async (request) => {
         ...(isTeamPlan(user, false) ? { plan: "free", paymentProvider: admin.firestore.FieldValue.delete() } : {}),
       });
     }
-    return { success: true, message: "Member removed." };
+    return { success: true, message: "Member removed.", email: member.data()?.email as string | undefined };
   });
+
+  // What they shared stays theirs, but the team no longer sees it.
+  for (const name of ["documents", "templates"]) {
+    const shared = await db.collection(name).where("teamId", "==", teamId).select("ownerUid", "ownerEmail").get();
+    const theirs = shared.docs.filter((x) => x.get("ownerUid") === memberId || (!x.get("ownerUid") && !!result.email && x.get("ownerEmail") === result.email));
+    for (let i = 0; i < theirs.length; i += 400) {
+      const batch = db.batch();
+      theirs.slice(i, i + 400).forEach((x) => batch.update(x.ref, { teamId: admin.firestore.FieldValue.delete(), sharedAt: admin.firestore.FieldValue.delete() }));
+      await batch.commit();
+    }
+  }
+  return { success: true, message: result.message };
 });
 
 // --- POSTGRES / PRISMA FUNCTIONS ---
@@ -1604,35 +1541,17 @@ export const inviteTeamMember = onCall({
 // --- WHATSAPP SIGNING CHANNEL ---
 // =============================================================================
 
-/**
- * Helper: send a WhatsApp message via Meta Cloud API.
- * Uses a template for the initial invite, plain text for OTP.
- */
-async function sendWhatsAppMessage(
-  accessToken: string,
-  phoneNumberId: string,
-  toPhone: string,
-  payload: Record<string, unknown>
-): Promise<void> {
-  await axios.post(
-    `https://graph.facebook.com/v19.0/${phoneNumberId}/messages`,
-    { messaging_product: "whatsapp", to: toPhone, ...payload },
-    {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-    }
-  );
-}
-
-function getWhatsAppCredentials() {
-  try {
-    return { token: whatsappAccessToken.value(), phoneId: whatsappPhoneNumberId.value() };
-  } catch (e) {
-    return { token: process.env.WHATSAPP_ACCESS_TOKEN || "", phoneId: process.env.WHATSAPP_PHONE_NUMBER_ID || "" };
+/** Who a WhatsApp link is for. Documents with several signers name the person in the link. */
+const whatsAppRecipient = (d: admin.firestore.DocumentData | undefined, signerId?: unknown) => {
+  if (!d) return null;
+  if (isMultiSigner(d)) {
+    const s = (d.signers as Signer[]).find((x) => x.id === signerId && x.channel === "whatsapp");
+    return s ? { phone: s.phone!, name: s.name, status: d.status === "cancelled" ? "cancelled" : s.status, signer: s } : null;
   }
-}
+  return d.channel === "whatsapp" && d.recipientPhone
+    ? { phone: String(d.recipientPhone), name: d.recipientName || "", status: d.status as string, signer: null } : null;
+};
+const otpKey = (documentId: string, signer: Signer | null) => (signer ? `${documentId}_${signer.id}` : documentId);
 
 const maskPhone = (phone: string) => {
   const digits = String(phone || "").replace(/\D/g, "");
@@ -1669,7 +1588,7 @@ export const sendWhatsAppInvite = onCall(
       throw new HttpsError("failed-precondition", "This document isn't addressed to a WhatsApp number.");
     }
     if (docData.status !== "pending") {
-      throw new HttpsError("failed-precondition", "This document has already been signed.");
+      throw new HttpsError("failed-precondition", docData.status === "cancelled" ? "This document was cancelled." : "This document has already been signed.");
     }
     if (docData.creditOk === false) {
       throw new HttpsError("failed-precondition", "This document hasn't been counted against your plan yet.");
@@ -1688,40 +1607,19 @@ export const sendWhatsAppInvite = onCall(
     const to = String(docData.recipientPhone).replace(/\D/g, "");
 
     try {
-      try {
-        // Approved template (required by Meta for business-initiated conversations)
-        await sendWhatsAppMessage(token, phoneId, to, {
-          type: "template",
-          template: {
-            name: "document_signing_invite",
-            language: { code: "en_US" },
-            components: [
-              {
-                type: "body",
-                parameters: [
-                  { type: "text", text: signerName },
-                  { type: "text", text: senderName },
-                  { type: "text", text: docData.name },
-                  { type: "text", text: signingLink },
-                ],
-              },
-            ],
-          },
-        });
-      } catch (templateErr: any) {
-        // Template not approved yet — plain text only delivers inside an open 24h conversation.
-        console.warn("Template send failed, falling back to text:", templateErr?.response?.data || templateErr.message);
-        await sendWhatsAppMessage(token, phoneId, to, {
-          type: "text",
-          text: {
-            body: `Hi ${signerName},\n\n${senderName} has asked you to sign *${docData.name}* on Endorse.\n\nOpen this link to verify your number and sign:\n${signingLink}`,
-          },
-        });
-      }
-      await docRef.update({ deliveryStatus: "sent", updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+      // Only an approved template reaches someone who hasn't messaged us in the last 24 hours.
+      // There's no plain-text fallback: Meta accepts it, then silently drops it.
+      const messageId = await sendWhatsAppMessage(token, phoneId, to, invitePayload({
+        signerName, senderName, documentName: docData.name, link: signingLink,
+      }));
+      await docRef.update({
+        deliveryStatus: "sent",
+        whatsappMessageId: messageId,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
       return { success: true };
     } catch (err: any) {
-      console.error("sendWhatsAppInvite failed:", err?.response?.data || err.message);
+      console.error("sendWhatsAppInvite failed:", whatsAppErrorSummary(err));
       await docRef.update({ deliveryStatus: "failed" });
       throw new HttpsError("internal", "WhatsApp message could not be delivered.");
     }
@@ -1732,21 +1630,22 @@ export const sendWhatsAppInvite = onCall(
 // Public: the verify page needs to show what's being signed before the signer is
 // authenticated. Returns only non-sensitive fields and a masked phone number.
 export const getWhatsAppSigningInfo = onCall({ cors: true }, async (request) => {
-  const { documentId } = request.data as { documentId?: string };
+  const { documentId, signerId } = request.data as { documentId?: string; signerId?: string };
   if (!documentId) {
     throw new HttpsError("invalid-argument", "Missing documentId.");
   }
   const snap = await admin.firestore().collection("documents").doc(documentId).get();
   const docData = snap.data();
-  if (!snap.exists || !docData || docData.channel !== "whatsapp") {
+  const recipient = whatsAppRecipient(docData, signerId);
+  if (!docData || !recipient) {
     throw new HttpsError("not-found", "Document not found.");
   }
   return {
     name: docData.name,
     senderName: docData.senderName || docData.uploaderName || "",
-    recipientName: docData.recipientName || "",
-    maskedPhone: maskPhone(docData.recipientPhone),
-    status: docData.status,
+    recipientName: recipient.name,
+    maskedPhone: maskPhone(recipient.phone),
+    status: recipient.status,
   };
 });
 
@@ -1756,7 +1655,7 @@ export const getWhatsAppSigningInfo = onCall({ cors: true }, async (request) => 
 export const sendWhatsAppOTP = onCall(
   { secrets: [whatsappAccessToken, whatsappPhoneNumberId], cors: true },
   async (request) => {
-    const { documentId } = request.data as { documentId?: string };
+    const { documentId, signerId } = request.data as { documentId?: string; signerId?: string };
     if (!documentId) {
       throw new HttpsError("invalid-argument", "Missing documentId.");
     }
@@ -1767,7 +1666,8 @@ export const sendWhatsAppOTP = onCall(
     if (!docSnap.exists || !docData) {
       throw new HttpsError("not-found", "Document not found.");
     }
-    if (docData.channel !== "whatsapp" || !docData.recipientPhone) {
+    const recipient = whatsAppRecipient(docData, signerId);
+    if (!recipient) {
       throw new HttpsError("failed-precondition", "This document is not a WhatsApp-channel document.");
     }
     // Signed documents get a code too, so the signer can come back and view their copy.
@@ -1779,7 +1679,7 @@ export const sendWhatsAppOTP = onCall(
     }
 
     // Rate-limit: no resend within 60 seconds
-    const otpRef = db.collection("whatsapp_otps").doc(documentId);
+    const otpRef = db.collection("whatsapp_otps").doc(otpKey(documentId, recipient.signer));
     const existingOtp = await otpRef.get();
     if (existingOtp.exists) {
       const createdAt: admin.firestore.Timestamp | undefined = existingOtp.data()?.createdAt;
@@ -1789,7 +1689,7 @@ export const sendWhatsAppOTP = onCall(
     }
 
     const otp = crypto.randomInt(100000, 1000000).toString();
-    const phone = String(docData.recipientPhone).replace(/\D/g, "");
+    const phone = recipient.phone.replace(/\D/g, "");
 
     await otpRef.set({
       otp,
@@ -1801,15 +1701,19 @@ export const sendWhatsAppOTP = onCall(
 
     const { token, phoneId } = getWhatsAppCredentials();
     if (token && phoneId) {
-      await sendWhatsAppMessage(token, phoneId, phone, {
-        type: "text",
-        text: {
-          body: `Your Endorse verification code is: *${otp}*\n\nThis code expires in 5 minutes. Do not share it with anyone.`,
-        },
-      });
-    } else {
-      // Emulator/dev mode: log OTP so a developer can test without real credentials
+      try {
+        await sendWhatsAppMessage(token, phoneId, phone, codePayload(otp));
+      } catch (err: any) {
+        console.error("sendWhatsAppOTP failed:", whatsAppErrorSummary(err));
+        await otpRef.delete(); // Nothing was sent, so don't make them wait to try again.
+        throw new HttpsError("unavailable", "We couldn't send your code on WhatsApp. Try again, or ask the sender to send the document by email.");
+      }
+    } else if (process.env.FUNCTIONS_EMULATOR === "true") {
       console.log(`[DEV MODE] WhatsApp OTP for ${phone}: ${otp}`);
+    } else {
+      console.error("sendWhatsAppOTP: WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID is missing.");
+      await otpRef.delete();
+      throw new HttpsError("unavailable", "WhatsApp codes aren't available right now. Ask the sender to send the document by email.");
     }
 
     return { success: true, maskedPhone: maskPhone(phone) };
@@ -1819,14 +1723,18 @@ export const sendWhatsAppOTP = onCall(
 // ---- 4. verifyWhatsAppOTP ----
 // Callable from the OTP verification page; returns a custom Firebase auth token on success
 export const verifyWhatsAppOTP = onCall({ cors: true }, async (request) => {
-  const { documentId, otp } = request.data as { documentId: string; otp: string };
+  const { documentId, otp, signerId } = request.data as { documentId: string; otp: string; signerId?: string };
 
   if (!documentId || !otp) {
     throw new HttpsError("invalid-argument", "Missing documentId or otp.");
   }
 
   const db = admin.firestore();
-  const otpRef = db.collection("whatsapp_otps").doc(documentId);
+  const docRef = db.collection("documents").doc(documentId);
+  const recipient = whatsAppRecipient((await docRef.get()).data(), signerId);
+  if (!recipient) throw new HttpsError("not-found", "Document not found.");
+  const { signer } = recipient;
+  const otpRef = db.collection("whatsapp_otps").doc(otpKey(documentId, signer));
   const otpSnap = await otpRef.get();
 
   if (!otpSnap.exists) {
@@ -1864,8 +1772,8 @@ export const verifyWhatsAppOTP = onCall({ cors: true }, async (request) => {
   await otpRef.delete();
 
   // Update document status to 'viewed'. Coming back to a signed document changes nothing on it.
-  const docRef = db.collection("documents").doc(documentId);
-  if ((await docRef.get()).get("status") === "pending") {
+  if (signer) await markSignerViewed(docRef, signer);
+  else if (recipient.status === "pending") {
     await docRef.update({
       deliveryStatus: "viewed",
       viewedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1873,9 +1781,10 @@ export const verifyWhatsAppOTP = onCall({ cors: true }, async (request) => {
   }
 
   // Custom token UID is scoped per-document to avoid collisions with real users
-  const customToken = await admin.auth().createCustomToken(`whatsapp-signer-${documentId}`, {
+  const customToken = await admin.auth().createCustomToken(`whatsapp-signer-${documentId}${signer ? `-${signer.id}` : ""}`, {
     documentId,
     signerType: "whatsapp",
+    ...(signer ? { signerId: signer.id } : {}),
   });
 
   return { success: true, customToken };
@@ -1920,26 +1829,34 @@ export const whatsappWebhook = onRequest(
       if (value?.statuses) {
         const db = admin.firestore();
         for (const status of value.statuses) {
-          const { status: deliveryStatus, recipient_id: recipientPhone } = status;
-          console.log(`WhatsApp status update — ${recipientPhone}: ${deliveryStatus}`);
+          const { id: messageId, status: deliveryStatus, errors } = status;
+          if (!messageId || !deliveryStatus) continue;
+          if (deliveryStatus === "failed") {
+            console.error(`WhatsApp delivery failed: Meta error ${errors?.[0]?.code}: ${errors?.[0]?.title}`);
+          }
 
-          // Find matching document(s) by recipientPhone
-          const docs = await db
-            .collection("documents")
-            .where("channel", "==", "whatsapp")
-            .where("recipientPhone", "==", recipientPhone)
-            .where("deliveryStatus", "in", ["pending", "sent", "delivered"])
-            .limit(5)
-            .get();
-
-          const batch = db.batch();
-          docs.forEach((d) => {
-            batch.update(d.ref, {
+          // Match the exact invite. Codes sent to the same number have their own IDs and are ignored.
+          const documents = db.collection("documents");
+          const [single, several] = await Promise.all([
+            documents.where("whatsappMessageId", "==", messageId).limit(1).get(),
+            documents.where("whatsappMessageIds", "array-contains", messageId).limit(1).get(),
+          ]);
+          const ref = (single.docs[0] ?? several.docs[0])?.ref;
+          if (!ref) continue;
+          await db.runTransaction(async (tx) => {
+            const current = (await tx.get(ref)).data();
+            if (current && isMultiSigner(current)) {
+              const signer = (current.signers as Signer[]).find((x) => x.whatsappMessageId === messageId);
+              if (!signer || !advancesDelivery(signer.deliveryStatus, deliveryStatus)) return;
+              tx.update(ref, { signers: (current.signers as Signer[]).map((x) => (x === signer ? { ...x, deliveryStatus } : x)) });
+              return;
+            }
+            if (!current || !advancesDelivery(current.deliveryStatus, deliveryStatus)) return;
+            tx.update(ref, {
               deliveryStatus,
               [`${deliveryStatus}At`]: admin.firestore.FieldValue.serverTimestamp(),
             });
           });
-          await batch.commit();
         }
       }
 

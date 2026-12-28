@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect, useRef, useCallback } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { functions } from "@/components/client";
 import { httpsCallable } from "@/lib/callable";
 import { signingDocumentId } from "@/components/agreements/signingUtils";
@@ -27,6 +27,10 @@ const WhatsAppVerify = () => {
   // Document IDs are letters and numbers only, so keep just that part.
   const id = signingDocumentId(rawId);
   const auth = getAuth();
+  // Which signer this link is for, when several people sign the document.
+  const [searchParams] = useSearchParams();
+  const signerId = searchParams.get("signer")?.match(/^s\d{1,2}/)?.[0];
+  const query = signerId ? `?signer=${signerId}` : "";
 
   const [info, setInfo] = useState<SigningInfo | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -38,6 +42,7 @@ const WhatsAppVerify = () => {
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [codeSent, setCodeSent] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -87,17 +92,20 @@ const WhatsAppVerify = () => {
     setIsSendingOtp(true);
     setErrorMsg("");
     try {
-      await httpsCallable(functions, "sendWhatsAppOTP")({ documentId: id });
+      await httpsCallable(functions, "sendWhatsAppOTP")({ documentId: id, signerId });
+      setCodeSent(true);
       startResendCooldown();
       startExpiryTimer();
       toast.success("Verification code sent to your WhatsApp.");
     } catch (err: any) {
       const msg = err?.message || "Couldn't send the code. Please try again.";
       setErrorMsg(msg);
+      // Asked again too soon: the earlier code was sent and still works.
+      if (String(err?.code || "").endsWith("resource-exhausted")) setCodeSent(true);
     } finally {
       setIsSendingOtp(false);
     }
-  }, [id]);
+  }, [id, signerId]);
 
   useEffect(() => {
     const load = async () => {
@@ -108,19 +116,19 @@ const WhatsAppVerify = () => {
       }
       // Tidy the address bar if the link arrived with extra characters; this runs again with the clean ID.
       if (rawId !== id) {
-        navigate(`/sign/${id}/verify`, { replace: true });
+        navigate(`/sign/${id}/verify${query}`, { replace: true });
         return;
       }
       setLoading(true);
       setLoadError("");
       setCanRetry(false);
       // Already verified for this document in this browser — go straight to signing.
-      if (auth.currentUser?.uid === `whatsapp-signer-${id}`) {
-        navigate(`/sign/${id}`, { replace: true });
+      if (auth.currentUser?.uid === `whatsapp-signer-${id}${signerId ? `-${signerId}` : ""}`) {
+        navigate(`/sign/${id}${query}`, { replace: true });
         return;
       }
       try {
-        const result = await httpsCallable<{ documentId: string }, SigningInfo>(functions, "getWhatsAppSigningInfo")({ documentId: id });
+        const result = await httpsCallable<{ documentId: string; signerId?: string }, SigningInfo>(functions, "getWhatsAppSigningInfo")({ documentId: id, signerId });
         setInfo(result.data);
         if (result.data.status === "pending" && !initialSendRef.current) {
           initialSendRef.current = true;
@@ -144,7 +152,7 @@ const WhatsAppVerify = () => {
       if (resendTimerRef.current) clearInterval(resendTimerRef.current);
       if (expiryTimerRef.current) clearInterval(expiryTimerRef.current);
     };
-  }, [id, rawId, sendOtp, navigate, auth, attempt]);
+  }, [id, rawId, signerId, query, sendOtp, navigate, auth, attempt]);
 
   const handleVerify = async (code?: string) => {
     const finalCode = code || otp.join("");
@@ -156,13 +164,13 @@ const WhatsAppVerify = () => {
     setIsVerifying(true);
     setErrorMsg("");
     try {
-      const result = await httpsCallable<{ documentId: string; otp: string }, { success: boolean; customToken: string }>(
+      const result = await httpsCallable<{ documentId: string; otp: string; signerId?: string }, { success: boolean; customToken: string }>(
         functions,
         "verifyWhatsAppOTP"
-      )({ documentId: id!, otp: finalCode });
+      )({ documentId: id!, otp: finalCode, signerId });
       await signInWithCustomToken(auth, result.data.customToken);
       setIsSuccess(true);
-      setTimeout(() => navigate(`/sign/${id}`, { replace: true }), 1000);
+      setTimeout(() => navigate(`/sign/${id}${query}`, { replace: true }), 1000);
     } catch (err: any) {
       const msg = err?.message || "Incorrect code. Please try again.";
       setErrorMsg(msg);
@@ -230,6 +238,15 @@ const WhatsAppVerify = () => {
     );
   }
 
+  if (info.status === "cancelled") {
+    return shell(
+      <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+        <h1 className="text-lg font-semibold text-slate-900">This document was cancelled</h1>
+        <p className="text-sm text-slate-600">{info.senderName || "The sender"} cancelled <span className="font-medium">{info.name}</span>, so it can't be signed.</p>
+      </div>
+    );
+  }
+
   if (info.status !== "pending" && !wantsToView) {
     return shell(
       <div className="flex max-w-sm flex-col items-center gap-3 text-center">
@@ -281,7 +298,7 @@ const WhatsAppVerify = () => {
             <span className="font-medium text-slate-700">{info.senderName || "Someone"}</span> invited you to sign{" "}
             <span className="font-medium text-slate-700">{info.name}</span>
           </p>
-          <p className="pt-2 text-sm font-medium text-slate-900">We sent a 6-digit code to</p>
+          <p className="pt-2 text-sm font-medium text-slate-900">{codeSent ? "We sent a 6-digit code to" : isSendingOtp ? "Sending a 6-digit code to" : "We'll send a 6-digit code to"}</p>
           <p className="text-sm font-bold text-slate-900">{info.maskedPhone}</p>
         </div>
 

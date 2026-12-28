@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Download, Loader2, Upload, X } fro
 import { toast } from "sonner";
 import { httpsCallable } from "@/lib/callable";
 import { functions } from "@/components/client";
-import { mergePdfs, pdfToDocx } from "@/lib/pdfTools";
+import { mergePdfs, pdfToDocx, pdfToImages, protectPdf } from "@/lib/pdfTools";
 import { convertWordToPDF } from "@/lib/wordToPdf";
 
 const tools = [
@@ -82,6 +82,7 @@ const FileConversion = () => {
   const [isConverting, setIsConverting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [convertedBlob, setConvertedBlob] = useState<Blob | null>(null);
+  const [extension, setExtension] = useState("pdf");
 
   const handleToolSelect = (tool: typeof tools[0]) => {
     setSelectedTool(tool);
@@ -150,7 +151,24 @@ const FileConversion = () => {
     }
 
     setIsConverting(true);
+    setExtension(selectedTool.targetFormat);
     try {
+      if (selectedTool.id === "lock-pdf") {
+        setConvertedBlob(await protectPdf(files[0], password));
+        setIsSuccess(true);
+        toast.success("Password added. Keep it safe: we can't recover it.");
+        return;
+      }
+
+      if (selectedTool.id === "pdf-to-image") {
+        const { blob, extension } = await pdfToImages(files[0]);
+        setConvertedBlob(blob);
+        setExtension(extension);
+        setIsSuccess(true);
+        toast.success(extension === "zip" ? "Every page is now an image" : "Converted to an image");
+        return;
+      }
+
       // Merge and PDF to Word run in the browser: no upload, so they're quick even for large files.
       if (selectedTool.id === "merge-pdf" || selectedTool.id === "pdf-to-word") {
         if (selectedTool.id === "merge-pdf" && files.length < 2) {
@@ -190,8 +208,7 @@ const FileConversion = () => {
       const result = await convertDocument({
         files: processedFiles, // Send all files
         targetFormat: selectedTool.targetFormat,
-        toolId: selectedTool.id,
-        password: password
+        toolId: selectedTool.id
       });
 
       const data = result.data as { pdfBase64?: string; fileBase64?: string };
@@ -233,7 +250,7 @@ const FileConversion = () => {
     link.href = url;
 
     const baseName = files.length > 1 ? "merged_document" : files[0].name.substring(0, files[0].name.lastIndexOf('.'));
-    const newFileName = baseName + '.' + selectedTool.targetFormat;
+    const newFileName = baseName + (selectedTool.id === "lock-pdf" ? "-protected" : "") + '.' + extension;
     link.download = newFileName;
 
     document.body.appendChild(link);
@@ -399,11 +416,13 @@ const FileConversion = () => {
                         <label className="text-sm font-medium">Set PDF Password</label>
                         <input
                           type="password"
+                          autoComplete="new-password"
                           placeholder="Enter password to protect PDF"
                           className="w-full p-3 rounded-lg border border-border bg-background focus:ring-2 focus:ring-primary outline-none"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                         />
+                        <p className="text-xs text-muted-foreground">Anyone opening the PDF will need this password. We don't keep it and can't recover it.</p>
                       </div>
                     )}
 
@@ -415,15 +434,15 @@ const FileConversion = () => {
                         disabled={isConverting}
                       >
                         {isConverting && <Loader2 className="w-5 h-5 mr-2 animate-spin" />}
-                        {selectedTool.id === "merge-pdf" ? `Merge ${files.length} Files` : `Convert to ${selectedTool.targetFormat.toUpperCase()}`}
+                        {selectedTool.id === "merge-pdf" ? `Merge ${files.length} Files` : selectedTool.id === "lock-pdf" ? "Protect PDF" : `Convert to ${selectedTool.targetFormat.toUpperCase()}`}
                       </Button>
                     ) : (
                       <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-2">
                         <div className="flex items-center gap-2 text-green-600 justify-center font-medium p-4 bg-green-50 rounded-xl border border-green-100">
-                          <CheckCircle2 className="w-5 h-5" /> {selectedTool.id === "merge-pdf" ? "Merging Complete" : "Conversion Complete"}
+                          <CheckCircle2 className="w-5 h-5" /> {selectedTool.id === "merge-pdf" ? "Merging Complete" : selectedTool.id === "lock-pdf" ? "PDF Protected" : "Conversion Complete"}
                         </div>
                         <Button className="w-full h-14 text-lg font-semibold" size="lg" onClick={handleDownload}>
-                          <Download className="w-5 h-5 mr-2" /> Download {selectedTool.targetFormat.toUpperCase()}
+                          <Download className="w-5 h-5 mr-2" /> Download {extension.toUpperCase()}
                         </Button>
                         <Button variant="ghost" onClick={handleReset}>Start Over</Button>
                       </div>

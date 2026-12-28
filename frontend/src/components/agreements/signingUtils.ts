@@ -1,7 +1,8 @@
 import DOMPurify from 'dompurify';
 
-export const signingLink = (documentId: string, channel?: string) =>
-  `${window.location.origin}/sign/${documentId}${channel === 'whatsapp' ? '/verify' : ''}`;
+/** With several signers, a WhatsApp link also says which signer it is for. */
+export const signingLink = (documentId: string, channel?: string, signerId?: string) =>
+  `${window.location.origin}/sign/${documentId}${channel === 'whatsapp' ? `/verify${signerId ? `?signer=${signerId}` : ''}` : ''}`;
 
 export const phoneDigits = (phone: string) => phone.replace(/\D/g, '');
 
@@ -12,12 +13,13 @@ export const shareByWhatsAppHref = (opts: {
   documentName: string;
   documentId: string;
   senderName?: string;
+  signerId?: string;
 }) => {
   const text = [
     opts.recipientName ? `Hi ${opts.recipientName},` : 'Hi,',
     '',
     `${opts.senderName || 'I'} sent you "${opts.documentName}" to sign on Endorse. Open the link, confirm the code sent to this WhatsApp number, and sign:`,
-    signingLink(opts.documentId, 'whatsapp'),
+    signingLink(opts.documentId, 'whatsapp', opts.signerId),
   ].join('\n');
   return `https://wa.me/${phoneDigits(opts.phone)}?text=${encodeURIComponent(text)}`;
 };

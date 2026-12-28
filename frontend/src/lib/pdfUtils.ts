@@ -117,6 +117,18 @@ export const embedItemsInPDF = async (
   return pdfDoc.save();
 };
 
+/** Prints a notice along the top of every page. */
+export const stampPages = async (bytes: Uint8Array, notice: string): Promise<Uint8Array> => {
+  const pdfDoc = await PDFDocument.load(bytes);
+  const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  for (const page of pdfDoc.getPages()) {
+    const { width, height } = page.getSize();
+    page.drawRectangle({ x: 0, y: height - 18, width, height: 18, color: rgb(1, 0.93, 0.94) });
+    page.drawText(notice, { x: 12, y: height - 13, size: 9, font, color: rgb(0.75, 0.07, 0.24) });
+  }
+  return pdfDoc.save();
+};
+
 export const downloadPDF = (pdfBytes: Uint8Array, filename: string) => {
   const blob = new Blob([pdfBytes as any], { type: 'application/pdf' });
   const link = document.createElement('a');

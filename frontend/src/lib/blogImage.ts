@@ -24,6 +24,36 @@ const loadImage = (file: File) =>
     img.src = url;
   });
 
+/** Redraws a picture as a PNG no bigger than the given box. PNG works in PDFs and emails, and keeps see-through areas. */
+export const toPng = (src: string, maxWidth: number, maxHeight: number) =>
+  new Promise<string>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxWidth / img.naturalWidth, maxHeight / img.naturalHeight);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx || !img.naturalWidth) return reject(new Error("Your browser couldn't process this image."));
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    img.onerror = () => reject(new Error("This image can't be opened. Please use a JPG or PNG file."));
+    img.src = src;
+  });
+
+/** A company logo small enough to keep in the profile and attach to emails. */
+export const compressBrandLogo = async (file: File) => {
+  if (!["image/png", "image/jpeg"].includes(file.type)) throw new Error("Please choose a PNG or JPEG image.");
+  if (file.size > 2 * 1024 * 1024) throw new Error("That image is over 2MB. Please choose a smaller one.");
+  const original = await toDataUrl(file);
+  for (const size of [400, 280, 200, 140]) {
+    const png = await toPng(original, size, size / 2);
+    if (png.length <= 90 * 1024) return png;
+  }
+  throw new Error("This image is too detailed to shrink. Please try a simpler one.");
+};
+
 const toBlob = (canvas: HTMLCanvasElement, type: string, quality: number) =>
   new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
 

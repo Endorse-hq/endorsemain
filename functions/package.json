@@ -11,6 +11,8 @@
     "logs": "firebase functions:log",
     "vercel-build": "prisma generate && tsc",
     "test:security": "npm run build && cd .. && npx firebase-tools emulators:exec --only firestore,auth --project demo-endorse \"node --test functions/test/team-security.test.cjs\"",
+    "test:signing": "npm run build && cd .. && npx firebase-tools emulators:exec --only firestore,auth --project demo-endorse \"node --test functions/test/signing.test.cjs\"",
+    "test:whatsapp": "npm run build && node --test test/whatsapp.test.cjs",
     "server": "node --env-file-if-exists=.env server/local.js"
   },
   "engines": {

@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
+import { getFunctions } from "firebase/functions";
 import { getAuth, connectAuthEmulator } from "firebase/auth";
 import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
@@ -35,7 +35,10 @@ const startAnalytics = () => {
     .then(({ getAnalytics, isSupported }) => isSupported().then((ok) => ok && getAnalytics(app)))
     .catch(() => {});
 };
-if (typeof window !== "undefined") {
+/** Set by functions/server/dev.js: use the test database on this computer, never the live one. */
+const LOCAL_TEST = import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS === "true";
+
+if (typeof window !== "undefined" && !LOCAL_TEST) {
   const events = ["pointerdown", "keydown", "scroll", "touchstart"] as const;
   let started = false;
   const start = () => {
@@ -50,23 +53,13 @@ if (typeof window !== "undefined") {
 
 // Initialize Cloud Functions and get a reference to the service
 export const functions = getFunctions(app, "us-central1");
-// Connect to emulator in development
-// Disabled: using production Firebase instead
-// if (window.location.hostname === "localhost") {
-//   connectFunctionsEmulator(functions, "localhost", 5001);
-//   console.log("Connected to Functions emulator");
-// }
-
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
-// Connect to Auth and Firestore emulators in development
-// Disabled: using production Firebase instead
-// if (window.location.hostname === "localhost") {
-//   connectAuthEmulator(auth, "http://localhost:9099");
-//   connectFirestoreEmulator(db, "localhost", 8082);
-//   console.log("Connected to Auth and Firestore emulators");
-// }
+if (LOCAL_TEST) {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  connectFirestoreEmulator(db, "127.0.0.1", 8082);
+}
 
 export { app };

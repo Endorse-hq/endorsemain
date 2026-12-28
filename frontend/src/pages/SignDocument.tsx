@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Input } from '@/components/ui/input';
+import { fieldBox } from '@/components/agreements/FieldPlacer';
+import { toPng } from '@/lib/blogImage';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, updateDoc, serverTimestamp, getDoc, Timestamp } from 'firebase/firestore';
 import { db, functions } from '@/components/client';
 import { Button } from '@/components/ui/button';
@@ -12,8 +15,11 @@ import { DocumentTools } from '@/components/esign/DocumentTools';
 import { useViewerState, useDocumentComments } from '@/components/esign/viewerTools';
 
 import { SignedDocumentView } from '@/components/agreements/SignedDocumentView';
-import { contactOf, displayName, formatDateTime } from '@/components/agreements/documentTracking';
-import { downloadSignedDocument } from '@/lib/signedDocument';
+import {
+  type AssignedField, type DocumentSigner, type SignatureRecord, SignerList,
+  canSignNow, contactOf, displayName, formatDateTime, signedCount, signerByEmail, signerName,
+} from '@/components/agreements/documentTracking';
+import { type SignerSignature, downloadSignedDocument, loadSignatures, signedPdf } from '@/lib/signedDocument';
 import { useAuth } from '@/components/AuthContext';
 import { getAuth } from 'firebase/auth';
 
@@ -32,6 +38,18 @@ const SignDocument = () => {
   const { user, userProfile, loading: authLoading } = useAuth();
   const auth = getAuth();
 
+  // Which signer a WhatsApp link was for, so they can be sent back to confirm their number.
+  const [searchParams] = useSearchParams();
+  const linkSigner = searchParams.get('signer')?.match(/^s\d{1,2}/)?.[0];
+  const verifyPath = `/sign/${id}/verify${linkSigner ? `?signer=${linkSigner}` : ''}`;
+
+  // Several signers: who this is, what the others added, and the fields the sender gave this person.
+  const [me, setMe] = useState<DocumentSigner | null>(null);
+  const [otherSignatures, setOtherSignatures] = useState<SignerSignature[]>([]);
+  const [filled, setFilled] = useState<Record<string, string>>({});
+  const [signingField, setSigningField] = useState<string | null>(null);
+  const [textField, setTextField] = useState<{ id: string; type: string; value: string } | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [documentData, setDocumentData] = useState<any>(null);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
@@ -43,6 +61,11 @@ const SignDocument = () => {
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
 
   const [showSignatureModal, setShowSignatureModal] = useState<"signature" | "initials" | null>(null);
+  const myFields: AssignedField[] = useMemo(
+    () => (me ? ((documentData?.fields ?? []) as AssignedField[]).filter((f) => f.signerId === me.id) : []),
+    [documentData?.fields, me]
+  );
+  const nextField = myFields.find((f) => !filled[f.id]?.trim());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   // The finished document, view only.
@@ -83,6 +106,10 @@ const SignDocument = () => {
 
       // Email signers must be logged in with a verified address. WhatsApp signers are
       // signed in by the verify page with a per-document token (no email), so they pass.
+      if (!user && linkSigner) {
+        navigate(verifyPath, { replace: true });
+        return;
+      }
       if (!user || (user.email && !user.emailVerified)) {
         navigate(`/auth?redirect=${encodeURIComponent(`/sign/${id}`)}`, { replace: true });
         return;
@@ -96,11 +123,41 @@ const SignDocument = () => {
           const data = docSnap.data();
           setDocumentData(data);
 
+          if (data.signers) {
+            const record = { id, ...data } as SignatureRecord;
+            const uid = auth.currentUser?.uid || '';
+            const mine = signerByEmail(record, user.email)
+              ?? record.signers!.find((s) => s.channel === 'whatsapp' && uid === `whatsapp-signer-${id}-${s.id}`) ?? null;
+            setMe(mine);
+            // Finished, cancelled, not their turn, or not a signer (the sender, a teammate): just show it.
+            if (!mine || !canSignNow(record, mine)) {
+              setIsViewing(true);
+              setLoading(false);
+              return;
+            }
+            import('@/lib/callable')
+              .then(({ httpsCallable }) => httpsCallable(functions, 'recordDocumentEvent')({ documentId: id, type: 'opened' }))
+              .catch((err) => console.warn('Could not record that the document was opened:', err));
+            const own = (record.fields ?? []).filter((f) => f.signerId === mine.id);
+            setFilled(Object.fromEntries(own.flatMap((f) =>
+              f.type === 'date' ? [[f.id, new Date().toLocaleDateString()]] : f.type === 'name' ? [[f.id, mine.name || user.displayName || '']] : [])));
+            // What the others already signed is drawn into the pages.
+            if (data.pdfBase64) setPdfFile(await signedPdf(record));
+            else setOtherSignatures(await loadSignatures(record));
+            return;
+          }
+
+          if (data.status === 'cancelled') {
+            setIsViewing(true);
+            setLoading(false);
+            return;
+          }
+
           if (data.channel === 'whatsapp') {
             const currentUid = auth.currentUser?.uid || '';
             const expectedUid = `whatsapp-signer-${id}`;
             if (currentUid !== expectedUid) {
-              navigate(`/sign/${id}/verify`, { replace: true });
+              navigate(verifyPath, { replace: true });
               return;
             }
           }
@@ -140,7 +197,7 @@ const SignDocument = () => {
         console.error("Error fetching document:", error);
         if (error?.code === 'permission-denied' && !auth.currentUser?.email) {
           // A WhatsApp session for a different document — verify for this one.
-          navigate(`/sign/${id}/verify`, { replace: true });
+          navigate(verifyPath, { replace: true });
           return;
         } else if (error?.code === 'permission-denied') {
           toast.error(`This document wasn't sent to ${auth.currentUser?.email ?? 'this account'}. Sign in with the email address the invite was sent to.`);
@@ -153,7 +210,7 @@ const SignDocument = () => {
     };
 
     fetchDocument();
-  }, [id, navigate, user, authLoading]);
+  }, [id, navigate, user, authLoading, linkSigner, verifyPath, auth]);
 
   const handleModalSave = (signatureData: string) => {
     const isInitials = showSignatureModal === "initials";
@@ -161,6 +218,12 @@ const SignDocument = () => {
       setInitials(signatureData);
     } else {
       setSignature(signatureData);
+    }
+    if (myFields.length) {
+      if (signingField) setFilled((prev) => ({ ...prev, [signingField]: signatureData }));
+      setSigningField(null);
+      setShowSignatureModal(null);
+      return;
     }
     // Put it on the page straight away so the user sees it; the viewer takes it to the signing line.
     setPlacedItems(prev => [...prev, {
@@ -173,10 +236,12 @@ const SignDocument = () => {
       scale: 1,
       pending: true,
     }]);
-    toast.success(
+    // At the top, so it never covers the finish button on phones. Text agreements have no place to move it to.
+    if (pdfFile) toast.success(
       isInitials
         ? 'Initials added. To move them, click the right line or drag them.'
-        : 'Signature added. To move it, click the right line or drag it.'
+        : 'Signature added. To move it, click the right line or drag it.',
+      { position: 'top-center' }
     );
     setShowSignatureModal(null);
   };
@@ -199,7 +264,72 @@ const SignDocument = () => {
     toast.success('Item removed');
   };
 
+  /** Fills in one of the fields the sender placed for this person. */
+  const fillField = (fieldId: string) => {
+    const field = myFields.find((f) => f.id === fieldId);
+    if (!field) return;
+    if (field.type === 'signature' || field.type === 'initials') {
+      const saved = field.type === 'signature' ? signature : initials;
+      if (saved && !filled[fieldId]) {
+        setFilled((prev) => ({ ...prev, [fieldId]: saved }));
+        return;
+      }
+      setSigningField(fieldId);
+      setShowSignatureModal(field.type);
+      return;
+    }
+    setTextField({ id: fieldId, type: field.type, value: filled[fieldId] ?? '' });
+  };
+
+  const goToNextField = () => {
+    if (!nextField) return;
+    viewer.setPage(nextField.page);
+    fillField(nextField.id);
+  };
+
+  /** Several signers: the server checks whose turn it is and saves the signature. */
+  const submitShared = async () => {
+    // Uploaded pictures can be any type or size; everything is sent as a modest PNG.
+    const tidy = async (type: string, data: string) => (type === 'signature' || type === 'initials' ? toPng(data, 800, 320) : data);
+    const positions = myFields.length
+      ? await Promise.all(myFields.map(async (f) => ({ fieldId: f.id, data: await tidy(f.type, filled[f.id]) })))
+      : documentData.pdfBase64
+        ? await Promise.all(placedItems.map(async ({ type, page, x, y, scale, data }) => ({ type, page, x, y, scale, data: await tidy(type, data) })))
+        : [];
+    const own = signature || initials;
+    const { httpsCallable } = await import('@/lib/callable');
+    await httpsCallable(functions, 'submitSignature')({
+      documentId: id,
+      signature_data: own ? await toPng(own, 800, 320) : undefined,
+      signature_positions: positions,
+    });
+    const fresh = await getDoc(doc(db, 'documents', id!));
+    setDocumentData(fresh.data());
+    setMe((prev) => (fresh.data()?.signers as DocumentSigner[] | undefined)?.find((s) => s.id === prev?.id) ?? prev);
+    setIsSuccess(true);
+  };
+
   const handleCompleteSigning = async () => {
+    if (me) {
+      if (nextField) {
+        goToNextField();
+        return;
+      }
+      if (documentData?.pdfBase64 && !myFields.length && !placedItems.some((p) => p.type === 'signature' || p.type === 'initials')) {
+        toast.error('Place your signature on the document first.');
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        await submitShared();
+      } catch (error: any) {
+        console.error('Error signing document:', error);
+        toast.error(error?.message || 'Failed to submit signature.');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
     if (placedItems.length === 0 && !signature && !initials) {
       toast.error("Please place at least one signature or initials on the document.");
       return;
@@ -250,13 +380,23 @@ const SignDocument = () => {
     }
   };
 
-  const hasSigned = placedItems.length > 0 || !!signature || !!initials;
+  const hasSigned = myFields.length ? !nextField : placedItems.length > 0 || !!signature || !!initials;
 
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-[#0A66C2]" /></div>;
 
   if (isViewing) {
     const record = { ...documentData, id };
     const signedAt = formatDateTime(record.signedAt);
+    const several: DocumentSigner[] | undefined = record.signers;
+    const cancelled = record.status === 'cancelled';
+    const complete = record.status === 'completed' || record.status === 'signed';
+    const turn = several?.find((s) => s.status === 'pending');
+    const banner = cancelled ? `${record.senderName || 'The sender'} cancelled this document, so it can't be signed.`
+      : !several ? `Signed by ${displayName(record)}${signedAt ? ` on ${signedAt}` : ''}. This document is view only and can't be changed.`
+      : complete ? `Everyone has signed${signedAt ? `. Completed on ${signedAt}` : ''}. This document is view only and can't be changed.`
+      : me?.status === 'signed' ? `You've signed this. ${signedCount(record)} of ${several.length} people have signed so far.`
+      : me ? `It isn't your turn to sign yet. We're waiting for ${turn ? signerName(turn) : 'someone else'}, and we'll send you a message when it's your turn.`
+      : `${signedCount(record)} of ${several.length} people have signed so far.`;
     const handleDownload = async () => {
       setIsDownloading(true);
       try {
@@ -287,12 +427,13 @@ const SignDocument = () => {
           </div>
         </header>
         <main className="mx-auto max-w-4xl space-y-4 p-3 sm:p-8">
-          <p className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-            <span>Signed by {displayName(record)}{signedAt ? ` on ${signedAt}` : ''}. This document is view only and can't be changed.</span>
+          <p className={`flex items-center gap-2 rounded-lg border px-4 py-3 text-sm ${complete ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-white text-slate-700'}`}>
+            {complete && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />}
+            <span>{banner}</span>
           </p>
+          {several && <div className="rounded-xl bg-white"><SignerList record={record} /></div>}
           <SignedDocumentView record={record} />
-          {!pdfFile && !record.pdfBase64 && !record.fileUrl && record.signature_data && (
+          {!several && !pdfFile && !record.pdfBase64 && !record.fileUrl && record.signature_data && (
             <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-8">
               <p className="mb-2 text-xs font-semibold text-slate-600">Signature</p>
               <img src={record.signature_data} alt={`Signature of ${displayName(record)}`} className="h-14 object-contain" />
@@ -310,7 +451,9 @@ const SignDocument = () => {
           <CheckCircle2 className="w-8 h-8 text-green-600" />
         </div>
         <h1 className="text-2xl font-bold mb-2">Document Signed Successfully!</h1>
-        <p className="text-muted-foreground mb-6 max-w-md">Thank you for signing <strong>{documentData?.name}</strong>. The sender has been notified.</p>
+        <p className="text-muted-foreground mb-6 max-w-md">Thank you for signing <strong>{documentData?.name}</strong>. {me && documentData?.status !== 'completed'
+          ? `${signedCount(documentData)} of ${documentData.signers.length} people have signed. ${user?.email ? "We'll email you when everyone has." : 'Open your link again at any time to see the finished document.'}`
+          : 'The sender has been notified.'}</p>
         <div className="flex flex-col gap-3 sm:flex-row">
           <Button className="min-h-[44px] bg-[#0A66C2] text-white hover:bg-[#08519c]" onClick={() => setIsViewing(true)}>View signed document</Button>
           {user?.email && <Button variant="outline" className="min-h-[44px]" onClick={() => navigate('/dashboard')}>Go to Dashboard</Button>}
@@ -324,7 +467,7 @@ const SignDocument = () => {
     switch (activeStampType) {
       case "signature": return signature;
       case "initials": return initials;
-      case "name": return userProfile?.displayName || documentData?.recipientName || userProfile?.email?.split("@")[0] || "Signer Name";
+      case "name": return me?.name || userProfile?.displayName || documentData?.recipientName || userProfile?.email?.split("@")[0] || "Signer Name";
       case "date": return new Date().toLocaleDateString();
       case "text": return "";
       default: return null;
@@ -385,17 +528,17 @@ const SignDocument = () => {
         <div className="hidden items-center gap-3 md:flex">
           <button 
             onClick={handleCompleteSigning} 
-            disabled={!hasSigned || isSubmitting} 
+            disabled={(!hasSigned && !myFields.length) || isSubmitting} 
             className="min-h-[40px] shrink-0 whitespace-nowrap px-4 sm:px-6 text-slate-950 bg-[#FFC83D] hover:bg-[#e6b435] disabled:opacity-50 text-sm font-extrabold rounded-full transition-all shadow-md flex items-center gap-2 cursor-pointer"
           >
-            {isSubmitting ? "Submitting…" : "Finish & submit"}
+            {isSubmitting ? "Submitting…" : nextField ? "Next field" : "Finish & submit"}
           </button>
         </div>
       </header>
 
       <div className="flex-1 flex overflow-hidden">
         {/* Left Sidebar */}
-        <div className={`${pdfFile ? 'md:flex' : ''} hidden w-56 bg-white border-r border-gray-200 flex-col shrink-0 z-20 shadow-[2px_0_10px_rgba(0,0,0,0.02)]`}>
+        <div className={`${pdfFile && !myFields.length ? 'md:flex' : ''} hidden w-56 bg-white border-r border-gray-200 flex-col shrink-0 z-20 shadow-[2px_0_10px_rgba(0,0,0,0.02)]`}>
           <div className="px-5 py-4">
             <h2 className="text-[11px] font-bold text-gray-800 tracking-widest uppercase">Fields</h2>
           </div>
@@ -426,7 +569,7 @@ const SignDocument = () => {
 
         {/* Main Document Area */}
         <main className="flex-1 relative bg-[#f4f4f4] overflow-hidden flex flex-col">
-          <div className={`flex-1 overflow-auto p-2 sm:p-8 flex justify-center custom-scrollbar ${pdfFile ? 'pb-44' : 'pb-28'} md:pb-8`}>
+          <div className={`flex-1 overflow-auto p-2 sm:p-8 flex items-start justify-center custom-scrollbar ${pdfFile ? 'pb-44' : 'pb-28'} md:pb-8`}>
             {/* Document Container with realistic paper shadow */}
             <div className="bg-white mx-auto shadow-[0_2px_15px_-3px_rgba(0,0,0,0.1),0_10px_20px_-2px_rgba(0,0,0,0.05)] rounded-sm md:min-h-[800px] w-full max-w-4xl relative p-3 sm:p-8 md:p-12 border border-gray-200">
               {documentData?.message && (
@@ -436,10 +579,28 @@ const SignDocument = () => {
                 </div>
               )}
 
+              {documentData?.signers && signedCount(documentData) > 0 && (
+                <p className="mb-4 text-sm text-slate-600">
+                  Already signed by {(documentData.signers as DocumentSigner[]).filter((s) => s.status === 'signed').map(signerName).join(', ')}.
+                </p>
+              )}
+              {myFields.length > 0 && (
+                <p className="mb-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-slate-700">
+                  {nextField ? `Tap each blue box to fill it in. ${myFields.filter((f) => !filled[f.id]?.trim()).length} left.` : 'All of your fields are filled in. Tap one to change it, or finish.'}
+                </p>
+              )}
+
               {pdfFile && <PDFViewer
                 file={pdfFile}
                 activeStamp={activeStampData && activeStampType ? { type: activeStampType, data: activeStampData } : null}
-                placedItems={placedItems}
+                placedItems={myFields.length ? myFields.map((f) => {
+                  const data = filled[f.id];
+                  return data?.trim()
+                    ? { id: f.id, type: f.type, x: f.x, y: f.y, page: f.page, scale: f.scale, data }
+                    : { id: f.id, type: 'stamp' as const, x: f.x, y: f.y, page: f.page, scale: f.scale, data: fieldBox(f.type, 'Tap to add', '#0A66C2') };
+                }) : placedItems}
+                readOnly={myFields.length > 0}
+                onItemClick={myFields.length ? fillField : undefined}
                 onItemPlace={onItemPlace}
                 onItemUpdate={onItemUpdate}
                 onItemDelete={onItemDelete}
@@ -473,7 +634,7 @@ const SignDocument = () => {
                     </div>
                     <div className="text-xs text-gray-500 sm:text-right">
                       <p className="font-bold text-gray-700">Status: Pending E-Sign</p>
-                      <p>Recipient: {documentData.recipientName || documentData.studentName || documentData.recipientEmail}</p>
+                      <p>Recipient: {me ? signerName(me) : documentData.recipientName || documentData.studentName || documentData.recipientEmail}</p>
                     </div>
                   </div>
 
@@ -482,6 +643,17 @@ const SignDocument = () => {
                     className="prose prose-slate max-w-none text-sm text-gray-800 leading-relaxed font-sans"
                     dangerouslySetInnerHTML={{ __html: agreementHtml }}
                   />
+
+                  {otherSignatures.length > 0 && (
+                    <ul className="grid gap-6 border-t border-gray-200 pt-6 sm:grid-cols-2">
+                      {otherSignatures.map((s) => (
+                        <li key={s.signerId}>
+                          <img src={s.signature_data} alt={`Signature of ${s.signer}`} className="h-12 object-contain" />
+                          <p className="mt-1 border-t border-slate-300 pt-1 text-xs text-slate-600">{s.signer}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
 
                   {/* E-Signature Placement Section */}
                   <div className="mt-12 pt-6 border-t-2 border-dashed border-gray-300">
@@ -571,7 +743,7 @@ const SignDocument = () => {
         className={`fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 bg-white/95 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] backdrop-blur md:hidden ${isTyping ? 'hidden' : ''}`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        {pdfFile && (
+        {pdfFile && !myFields.length && (
           <nav className="flex justify-center gap-1.5 overflow-x-auto px-3 pt-2" aria-label="Fields">
             {([
               { id: 'signature', label: 'Signature', icon: PenTool, done: !!signature },
@@ -605,11 +777,11 @@ const SignDocument = () => {
                 <CheckCircle2 className="h-4 w-4 shrink-0" /> Signature added — ready to submit
               </span>
             ) : (
-              'Add your signature to finish'
+              nextField ? `${myFields.filter((f) => !filled[f.id]?.trim()).length} field(s) left to fill in` : 'Add your signature to finish'
             )}
           </p>
           <button
-            onClick={() => (hasSigned ? handleCompleteSigning() : setShowSignatureModal('signature'))}
+            onClick={() => (hasSigned || nextField ? handleCompleteSigning() : setShowSignatureModal('signature'))}
             disabled={isSubmitting}
             className={`flex min-h-[48px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-5 text-sm font-extrabold shadow-md transition-all disabled:opacity-60 ${
               hasSigned ? 'bg-[#FFC83D] text-slate-950 hover:bg-[#e6b435]' : 'bg-[#0A66C2] text-white hover:bg-[#08519c]'
@@ -619,6 +791,8 @@ const SignDocument = () => {
               <><Loader2 className="h-4 w-4 animate-spin" /> Submitting…</>
             ) : hasSigned ? (
               'Finish & submit'
+            ) : nextField ? (
+              'Next field'
             ) : (
               <><PenTool className="h-4 w-4" /> Add signature</>
             )}
@@ -644,12 +818,41 @@ const SignDocument = () => {
       {showSignatureModal && (
         <SignatureModal
           document={{ id: id || 'temp', name: documentData?.name || 'Document', status: 'pending', signature_data: null, signature_type: null }}
-          onClose={() => setShowSignatureModal(null)}
+          onClose={() => {
+            setShowSignatureModal(null);
+            setSigningField(null);
+          }}
           onSave={handleModalSave}
           kind={showSignatureModal}
         />
       )}
       
+      {textField && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/40 p-4" onClick={() => setTextField(null)}>
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="fill-field"
+            className="w-full max-w-sm space-y-4 rounded-xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              setFilled((prev) => ({ ...prev, [textField.id]: textField.value.trim() }));
+              setTextField(null);
+            }}
+          >
+            <label id="fill-field" htmlFor="fill-field-input" className="block text-sm font-semibold text-slate-900">
+              {textField.type === 'date' ? 'Date' : textField.type === 'name' ? 'Your name' : 'Your text'}
+            </label>
+            <Input id="fill-field-input" autoFocus maxLength={500} value={textField.value} onChange={(e) => setTextField({ ...textField, value: e.target.value })} className="h-11" />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setTextField(null)}>Cancel</Button>
+              <Button type="submit" disabled={!textField.value.trim()} className="bg-[#0A66C2] text-white hover:bg-[#08519c]">Save</Button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Injecting some minimal css for the custom scrollbar in this view */}
       <style dangerouslySetInnerHTML={{__html: `
         .custom-scrollbar::-webkit-scrollbar {

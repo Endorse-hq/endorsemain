@@ -20,6 +20,8 @@ interface VerifyResult {
   sentAt?: string | null;
   signedAt?: string | null;
   sealedAt?: string | null;
+  /** Set when several people signed the document. */
+  signers?: { name: string | null; contact: string; channel: 'email' | 'whatsapp'; signedAt: string | null }[];
 }
 
 const HASH = /^[a-f0-9]{64}$/;
@@ -104,11 +106,13 @@ const VerifyDocument = () => {
                   ['Document', result.name],
                   ['Document ID', result.documentId],
                   ['Sent by', result.senderName || '—'],
-                  ['Signed by', `${result.signerName ? `${result.signerName} · ` : ''}${result.signerContact || ''}`],
+                  ...(result.signers
+                    ? result.signers.map((s, i) => [`Signer ${i + 1}`, `${s.name ? `${s.name} · ` : ''}${s.contact}, ${when(s.signedAt)} by ${s.channel === 'whatsapp' ? 'WhatsApp' : 'email'}`])
+                    : [['Signed by', `${result.signerName ? `${result.signerName} · ` : ''}${result.signerContact || ''}`]]),
                   ['Sent', when(result.sentAt)],
-                  ['Signed', when(result.signedAt)],
+                  [result.signers ? 'Completed' : 'Signed', when(result.signedAt)],
                   ['Sealed', when(result.sealedAt)],
-                  ['Signed via', result.channel === 'whatsapp' ? 'WhatsApp' : 'Email'],
+                  ...(result.signers ? [] : [['Signed via', result.channel === 'whatsapp' ? 'WhatsApp' : 'Email']]),
                 ].map(([k, v]) => (
                   <div key={k}>
                     <dt className="text-xs text-slate-500">{k}</dt>
