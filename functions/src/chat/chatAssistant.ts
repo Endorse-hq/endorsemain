@@ -21,7 +21,7 @@ What Endorse does:
 - Free file tools at /conversion: Word to PDF, PDF to Word, Image to PDF, Merge PDF.
 - Supported uploads: PDF, .doc, .docx (Word is converted to PDF; layout may change, so upload a PDF for exact formatting).
 
-Pricing: Free $0 (3 free documents). Pro $1.99 per 30 days (unlimited signing and sending, email and WhatsApp signers, status tracking). Business $7.99 per 30 days (everything in Pro, team management, custom branding). Payments never auto-renew; we email before a plan ends. Signing documents other people send you is always free.
+Pricing: Free $0 (3 free documents). Pro $1.99 per month (unlimited signing and sending, email and WhatsApp signers, status tracking). Business $7.99 per month (everything in Pro, team management, custom branding). Pro and Business are monthly subscriptions that renew each month until cancelled. Cancel any time from Settings and keep the plan until the end of the month already paid for. Signing documents other people send you is always free.
 
 Legal: simple electronic signatures of the kind recognised under the US ESIGN Act, UETA and EU eIDAS. Some documents (e.g. wills, some land transfers) still need wet signatures or a notary. Give general information only, not legal advice.
 
