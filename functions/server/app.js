@@ -29,6 +29,8 @@ if (admin.apps.length === 0) {
     : fs.existsSync(raw) ? fs.readFileSync(raw, "utf8")
     : Buffer.from(raw, "base64").toString("utf8");
   const serviceAccount = JSON.parse(json);
+  // Stops here if staging has live settings, or the other way round.
+  require("../lib/environment.js").assertSafeEnvironment(serviceAccount.project_id);
   admin.initializeApp({
     credential: admin.credential.cert(serviceAccount),
     projectId: serviceAccount.project_id,

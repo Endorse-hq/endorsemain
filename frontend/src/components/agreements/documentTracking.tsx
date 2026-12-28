@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { collection, deleteDoc, doc, query, updateDoc, where, onSnapshot } from 'firebase/firestore';
 import { httpsCallable } from '@/lib/callable';
 import { db, functions } from '@/components/client';
+import { IS_STAGING } from '@/lib/environment';
 import { toast } from 'sonner';
 import { Check } from 'lucide-react';
 
@@ -41,7 +42,7 @@ export interface SignatureRecord {
   hiddenByOwner?: boolean;
 }
 
-export const VERIFY_BASE_URL = 'https://use-endorse.com/verify';
+export const VERIFY_BASE_URL = `${IS_STAGING ? window.location.origin : 'https://use-endorse.com'}/verify`;
 
 export const isSigned = (r: SignatureRecord) => r.status === 'signed' || r.status === 'completed';
 export const contactOf = (r: SignatureRecord) => r.recipientEmail || r.recipientPhone || '';

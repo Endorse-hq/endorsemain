@@ -62,6 +62,8 @@ Then set `VITE_API_URL=http://localhost:8081` in `frontend/.env.local` and resta
 | **Backend** (`functions/`) | Push to `main`, then check Vercel. If no new deployment appears, click **Create Deployment** in the Vercel project. |
 | **Database rules** (`firestore.rules`) | Run `firebase deploy --only firestore:rules` |
 
+To test changes before customers get them, use the staging copy: see [`docs/STAGING.md`](docs/STAGING.md).
+
 Before you push, make sure the code builds:
 - website: `cd frontend && npm run build`
 - backend: `cd functions && npm run build`

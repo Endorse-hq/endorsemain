@@ -3,6 +3,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
 import { getTransporter, senderAddress } from "./mailer";
 import { isVerifiedAdmin } from "./admins";
+import { siteUrl } from "./environment";
 import { hasActivePaidPlan, hasPaidAccess, isTeamPlan, teamHasBusiness, TEAM_PROVIDER } from "./entitlements";
 import { teamInviteEmail } from "./emails/teamInvite";
 import * as crypto from "crypto";
@@ -49,7 +50,7 @@ function escapeHtml(value: unknown): string {
   }[c] as string));
 }
 
-const APP_URL = "https://use-endorse.com"; // e-ndorse.online must keep working for links already sent
+const APP_URL = siteUrl(); // e-ndorse.online must keep working for links already sent
 
 
 // Per-user daily cap on emails/messages the app sends on someone's behalf, so a compromised or

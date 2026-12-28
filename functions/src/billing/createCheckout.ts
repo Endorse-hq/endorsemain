@@ -10,6 +10,7 @@ import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https
 import * as admin from "firebase-admin";
 import { PaidPlan, polarClient, polarProductId, polarServer } from "./polarClient";
 import { isVerifiedAdmin } from "../admins";
+import { isStaging, siteUrl } from "../environment";
 import { ENTITLED_STATUSES } from "./subscriptions";
 
 // Sites the app runs on. Checkout returns the user to the one they came from, because
@@ -22,11 +23,11 @@ const ALLOWED_ORIGINS = [
   "http://localhost:8080",
   "http://localhost:5173",
 ];
-const DEFAULT_ORIGIN = "https://use-endorse.com";
+const DEFAULT_ORIGIN = siteUrl();
 
 const appOrigin = (request: CallableRequest): string => {
   const origin = String(request.rawRequest?.headers?.origin || "");
-  return ALLOWED_ORIGINS.includes(origin) ? origin : DEFAULT_ORIGIN;
+  return !isStaging() && ALLOWED_ORIGINS.includes(origin) ? origin : DEFAULT_ORIGIN;
 };
 
 const requireVerifiedUser = async (request: CallableRequest) => {
@@ -95,8 +96,8 @@ export const createCheckout = onCall({ cors: true }, async (request) => {
     throw new HttpsError("invalid-argument", "Unknown plan.");
   }
   // A sandbox checkout takes test cards, so while POLAR_SERVER is "sandbox" only admins may start
-  // one; otherwise anyone could get a paid plan on the live site with a test card.
-  if (polarServer() === "sandbox" && !isVerifiedAdmin(request.auth)) {
+  // one; otherwise anyone could get a paid plan on the live site with a test card. Staging is for that.
+  if (polarServer() === "sandbox" && !isStaging() && !isVerifiedAdmin(request.auth)) {
     throw new HttpsError("failed-precondition", "Paid plans aren't open yet. Everything is free for now.");
   }
   const origin = appOrigin(request);

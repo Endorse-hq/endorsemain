@@ -3,6 +3,7 @@ import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
 import { getAuth, connectAuthEmulator } from "firebase/auth";
 import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
+import { IS_STAGING } from "@/lib/environment";
 
 // Your web app's Firebase configuration
 // For Firebase JS SDK v7.20.0 and later, measurementId is optional
@@ -35,7 +36,7 @@ const startAnalytics = () => {
     .then(({ getAnalytics, isSupported }) => isSupported().then((ok) => ok && getAnalytics(app)))
     .catch(() => {});
 };
-if (typeof window !== "undefined") {
+if (typeof window !== "undefined" && !IS_STAGING) {
   const events = ["pointerdown", "keydown", "scroll", "touchstart"] as const;
   let started = false;
   const start = () => {

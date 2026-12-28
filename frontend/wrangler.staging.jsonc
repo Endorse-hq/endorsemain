@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The staging (test) site: npx wrangler deploy --config wrangler.staging.jsonc. See docs/STAGING.md.
+  // Must match the staging Worker's name in the Cloudflare dashboard.
+  "name": "endorsemain-staging",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}

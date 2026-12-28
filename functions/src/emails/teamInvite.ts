@@ -2,6 +2,8 @@
  * The email someone gets when a team admin invites them (sent by inviteTeamMember).
  * Laid out with tables and inline styles because Outlook and Gmail ignore most other CSS.
  */
+import { siteUrl } from "../environment";
+
 export interface TeamInviteEmail {
   inviterName?: string;
   inviterEmail?: string;
@@ -11,7 +13,7 @@ export interface TeamInviteEmail {
   inviteLink: string;
 }
 
-const SITE_URL = "https://use-endorse.com";
+const SITE_URL = siteUrl();
 // PNG, because Gmail and Outlook don't show SVG images.
 const LOGO_URL = `${SITE_URL}/icon-192.png`;
 const FONT = "Inter, 'Segoe UI', Helvetica, Arial, sans-serif";

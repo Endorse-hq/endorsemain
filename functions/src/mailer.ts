@@ -1,4 +1,6 @@
 import * as nodemailer from "nodemailer";
+import addressparser = require("nodemailer/lib/addressparser");
+import { blockedRecipients, isStaging } from "./environment";
 
 /** Sender used with Resend. Its domain must be verified in the Resend dashboard. */
 const DEFAULT_SENDER = "noreply@use-endorse.com";
@@ -33,6 +35,27 @@ export function senderAddress(): string {
   return mailConfig().sender;
 }
 
+/** Every address an email would go to, however it was written. */
+const recipientsOf = (mail: nodemailer.SendMailOptions): string[] =>
+  [mail.to, mail.cc, mail.bcc].flat().flatMap((r) => {
+    if (!r) return [];
+    return typeof r === "string" ? addressparser(r, { flatten: true }).map((a) => a.address) : [r.address];
+  });
+
+/** On staging, only approved testers can be emailed, and every subject says it's a test. */
+const limitToTesters = (inner: nodemailer.Transporter): nodemailer.Transporter => {
+  const send = inner.sendMail.bind(inner);
+  inner.sendMail = (async (mail: nodemailer.SendMailOptions) => {
+    const recipients = recipientsOf(mail);
+    if (!recipients.length || blockedRecipients(recipients).length) {
+      console.warn("Staging blocked an email: every recipient must be in EMAIL_ALLOWLIST.");
+      throw new Error("Staging can only email approved testers (EMAIL_ALLOWLIST).");
+    }
+    return send({ ...mail, subject: `[TEST] ${mail.subject ?? ""}` });
+  }) as typeof inner.sendMail;
+  return inner;
+};
+
 let transporter: nodemailer.Transporter | null = null;
 
 export function getTransporter(): nodemailer.Transporter {
@@ -49,6 +72,7 @@ export function getTransporter(): nodemailer.Transporter {
       connectionTimeout: 10000,
       greetingTimeout: 10000,
     });
+    if (isStaging()) transporter = limitToTesters(transporter);
   }
   return transporter;
 }
