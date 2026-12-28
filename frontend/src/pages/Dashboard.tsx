@@ -5,7 +5,7 @@ import { httpsCallable } from '@/lib/callable';
 import { convertWordToPDF } from '@/lib/wordToPdf';
 import { toast } from 'sonner';
 import { Separator } from '@/components/ui/separator';
-import { collection, query, where, getDocs, orderBy, limit, deleteDoc, doc, onSnapshot, writeBatch, updateDoc, increment, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, where, getDocs, orderBy, limit, doc, onSnapshot, writeBatch, updateDoc, increment, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db, functions } from '@/components/client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { useAuth } from '@/components/AuthContext';
@@ -23,10 +23,13 @@ import {
   sendReminder,
   SigningProgress,
   SigningRecord,
+  removeSentDocument,
 } from '@/components/agreements/documentTracking';
 import { signingLink } from '@/components/agreements/signingUtils';
 import { AuditTrail } from '@/components/agreements/AuditTrail';
 import { type Draft, createDraft, saveDraftItems, loadDraftFile, deleteDraft, useDrafts, editedAgo, MAX_DRAFT_BYTES } from '@/lib/drafts';
+import { saveSignedCopy } from '@/lib/signedCopies';
+import { SignedDocuments } from '@/components/agreements/SignedDocuments';
 import { Logo } from '@/components/Logo';
 import { APP_NAV, initialsOf } from '@/components/AppHeader';
 import { DocumentTools } from '@/components/esign/DocumentTools';
@@ -169,7 +172,7 @@ const Dashboard = () => {
   const skipNextSaveRef = useRef(false);
   const [notifications, setNotifications] = useState<any[]>([]);
   // Same live source as the Send for Signature page, so the counts and the list always match.
-  const { sent, received, loading: loadingDocs } = useSignatureDocuments(user?.email);
+  const { sent, received, signedByMe, loading: loadingDocs } = useSignatureDocuments(user?.email);
   const recentDocs = sent.slice(0, 5);
   const stats = {
     waitingOnYou: received.length,
@@ -178,6 +181,11 @@ const Dashboard = () => {
     total: sent.length,
   };
   const [isDownloading, setIsDownloading] = useState(false);
+  // The file open right now, so a slow save can't finish a different document.
+  const openFileRef = useRef<File | null>(null);
+  openFileRef.current = pdfFile;
+  // What was last kept in signed documents, so downloading the same thing again doesn't keep it twice.
+  const keptCopyRef = useRef<{ file: File; items: unknown[] } | null>(null);
   const [showFinishChoice, setShowFinishChoice] = useState(false);
   const [inviteDocument, setInviteDocument] = useState<AgreementTemplate | null>(null);
   const [isPreparingInvite, setIsPreparingInvite] = useState(false);
@@ -431,6 +439,27 @@ const Dashboard = () => {
     toast.success('Item removed');
   };
 
+  /** Keeps the signed PDF in the user's signed documents; only then is the draft removed. */
+  const keepSignedCopy = async (file: File, items: unknown[], bytes: Uint8Array) => {
+    if (!user?.uid) return;
+    if (keptCopyRef.current?.file === file && keptCopyRef.current.items === items) return;
+    const id = draftIdRef.current;
+    try {
+      await saveSignedCopy(user.uid, file.name, bytes);
+      keptCopyRef.current = { file, items };
+      if (openFileRef.current === file) finishDraft();
+      else if (id) await deleteDraft(id).catch((err) => console.warn('Could not remove finished draft:', err));
+    } catch (err) {
+      console.error('Could not keep the signed copy:', err);
+      toast.warning(
+        (err as Error)?.message === 'too-large'
+          ? "This file is too large to keep in your signed documents, so keep the downloaded copy safe."
+          : "We couldn't add this to your signed documents, so keep the downloaded copy safe.",
+        { duration: 10_000 }
+      );
+    }
+  };
+
   const handleDownload = async () => {
     if (!pdfFile || placedItems.length === 0) {
       toast.error('Please upload a document and place at least one item.');
@@ -449,12 +478,12 @@ const Dashboard = () => {
         const credit = FREE_LIMIT_ENFORCED ? await tryClaimDocumentCredit('download') : null;
         if (credit && !credit.paid) setFreeUsed(credit.freeUsed);
         downloadPDF(signedPdfBytes, `signed_${pdfFile.name}`);
-        finishDraft();
         toast.success(
           !credit || credit.paid ? 'Signed document downloaded!'
             : credit.remaining === 0 ? "Signed document downloaded! That was your last free document."
             : `Signed document downloaded! ${credit.remaining} free document${credit.remaining === 1 ? '' : 's'} left.`
         );
+        await keepSignedCopy(pdfFile, placedItems, signedPdfBytes);
       }
 
       // Increment document count
@@ -523,11 +552,9 @@ const Dashboard = () => {
 
   const handleDeleteDoc = async (e: React.MouseEvent, r: SignatureRecord) => {
     e.stopPropagation();
-    if (!window.confirm(`Delete "${r.name}"? The signing link will stop working.`)) return;
     try {
-      await deleteDoc(doc(db, 'documents', r.id));
+      if (!(await removeSentDocument(r))) return;
       if (trackingId === r.id) setTrackingId(null);
-      toast.success('Document deleted');
     } catch (error: any) {
       console.error('Error deleting document:', error);
       toast.error(`Failed to delete document: ${error.message || 'Unknown error'}`);
@@ -1260,6 +1287,8 @@ const Dashboard = () => {
                 </ul>
               </div>
             )}
+
+            <SignedDocuments ownerUid={user?.uid} signedByMe={signedByMe} />
 
             {/* Recent Documents Section */}
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">

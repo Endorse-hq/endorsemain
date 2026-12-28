@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collection, deleteDoc, doc, query, updateDoc, where, onSnapshot } from 'firebase/firestore';
 import { httpsCallable } from '@/lib/callable';
 import { db, functions } from '@/components/client';
 import { toast } from 'sonner';
@@ -37,6 +37,8 @@ export interface SignatureRecord {
   documentHash?: string;
   sealedAt?: any;
   signerUid?: string;
+  /** The sender removed a signed document from their lists. The signer still has it. */
+  hiddenByOwner?: boolean;
 }
 
 export const VERIFY_BASE_URL = 'https://use-endorse.com/verify';
@@ -71,6 +73,7 @@ export const useSignatureDocuments = (email?: string | null) => {
         setSent(
           snap.docs
             .map((d) => ({ id: d.id, ...d.data() }) as SignatureRecord)
+            .filter((d) => !d.hiddenByOwner)
             .filter((d) => (d.recipientEmail && d.recipientEmail !== lower) || (isWhatsApp(d) && d.recipientPhone))
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
         );
@@ -99,6 +102,23 @@ export const useSignatureDocuments = (email?: string | null) => {
   }, [email]);
 
   return { sent, received, signedByMe, loading };
+};
+
+/**
+ * Asks first, then removes a document the user sent. A signed one belongs to the signer too, so it
+ * is only taken off the sender's lists. Returns false if the user changed their mind.
+ */
+export const removeSentDocument = async (r: SignatureRecord): Promise<boolean> => {
+  const signed = isSigned(r);
+  const question = signed
+    ? `Remove "${r.name}" from your documents? ${displayName(r)} signed it, so they will still have their copy.`
+    : `Delete "${r.name}" sent to ${contactOf(r)}? The signing link will stop working.`;
+  if (!window.confirm(question)) return false;
+  const ref = doc(db, 'documents', r.id);
+  if (signed) await updateDoc(ref, { hiddenByOwner: true });
+  else await deleteDoc(ref);
+  toast.success(signed ? 'Document removed from your list' : 'Document deleted');
+  return true;
 };
 
 export const sendReminder = async (r: SignatureRecord) => {

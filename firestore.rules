@@ -83,8 +83,14 @@ service cloud.firestore {
         // never mark its own document as counted. Once the limit is on, tighten this back to
         // request.resource.data.get('creditOk', null) == false.
         request.resource.data.get('creditOk', false) == false;
+      // Taking a document off the sender's own lists is allowed even once it has been sealed.
+      allow update: if isSignedIn() && request.auth.token.email == resource.data.ownerEmail &&
+        request.resource.data.hiddenByOwner == true &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenByOwner']);
+      // A signed document is the signer's record too, so the sender can only hide it, not delete it.
       allow delete: if isSignedIn() &&
-        (isAdmin() || request.auth.token.email == resource.data.ownerEmail);
+        (isAdmin() || (request.auth.token.email == resource.data.ownerEmail &&
+          !(resource.data.get('status', 'pending') in ['signed', 'completed'])));
 
       // Comments pinned to the document, visible to the owner and its signers.
       match /comments/{commentId} {
@@ -135,6 +141,18 @@ service cloud.firestore {
       match /chunks/{chunkId} {
         allow read, write: if isSignedIn() &&
           get(/databases/$(database)/documents/drafts/$(draftId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // PDFs people signed themselves, kept for them after they download. Never changed once saved.
+    match /signedCopies/{copyId} {
+      allow read, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+
+      // The signed PDF, split into pieces.
+      match /chunks/{chunkId} {
+        allow read, create, delete: if isSignedIn() &&
+          get(/databases/$(database)/documents/signedCopies/$(copyId)).data.ownerUid == request.auth.uid;
       }
     }
 

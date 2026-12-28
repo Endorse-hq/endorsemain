@@ -3,8 +3,6 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
-import { doc, deleteDoc } from 'firebase/firestore';
-import { db } from '@/components/client';
 import { useAuth } from '@/components/AuthContext';
 import { createDraft } from '@/lib/drafts';
 import { downloadSignedDocument, originalPdf } from '@/lib/signedDocument';
@@ -22,6 +20,7 @@ import {
   sendReminder,
   SigningProgress,
   SigningRecord,
+  removeSentDocument,
 } from './documentTracking';
 import { AuditTrail } from './AuditTrail';
 import {
@@ -92,10 +91,8 @@ export const AgreementsList: React.FC<AgreementsListProps> = ({ onOpenTemplateSt
   const resendInvite = sendReminder;
 
   const handleDelete = async (r: SignatureRecord) => {
-    if (!confirm(`Delete "${r.name}" sent to ${contactOf(r)}? The signing link will stop working.`)) return;
     try {
-      await deleteDoc(doc(db, 'documents', r.id));
-      toast.success('Document deleted');
+      if (!(await removeSentDocument(r))) return;
       if (viewing?.id === r.id) setViewing(null);
     } catch {
       toast.error('Failed to delete document');
