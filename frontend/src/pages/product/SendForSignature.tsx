@@ -59,7 +59,7 @@ export default function ProductSendForSignature() {
       highlights={[
         { title: "WhatsApp coming soon", text: "Email works today. Soon you'll be able to send to a WhatsApp number too, and those signers won't need an account." },
         { title: "Verified signers", text: "Signers sign in with the exact address you sent the document to." },
-        { title: "Several signers at once", text: "Send to as many people as you need — each gets their own copy and their own status." },
+        { title: "Several signers, one document", text: "Up to 10 people can sign the same document, all at once or in the order you choose. You can also send separate copies." },
         { title: "Live status", text: "See what's awaiting signature and what's signed, with search and filters to find any document fast." },
         { title: "Reminders in one click", text: "Resend the invitation to anyone who hasn't signed yet." },
         { title: "Share it your way", text: "Prefer your own app? Copy the signing link and share it in any app you like." },
@@ -67,7 +67,7 @@ export default function ProductSendForSignature() {
       faqs={[
         { q: "Do my signers need an Endorse account?", a: "Yes, a free one. They sign in or create an account with the address you sent the document to, so you know the right person signed." },
         { q: "Will I know when someone signs?", a: "Yes. You get an email with a link to the signed copy as soon as they sign, and the status updates on your dashboard straight away." },
-        { q: "Can I send to more than one person?", a: "Yes. Each person gets their own copy to sign, and you can track each one separately." },
+        { q: "Can I send to more than one person?", a: "Yes. Up to 10 people can sign the same document, all at once or in order, and you can see who has signed. If you'd rather, send each person a separate copy." },
         { q: "What can I send?", a: "Any PDF, or one of the templates — Mutual NDA, Services Agreement, Offer Letter — or a template of your own." },
       ]}
       closingTitle={<>Send it today. <span className="text-[#FFC83D]">Get it back signed.</span></>}
