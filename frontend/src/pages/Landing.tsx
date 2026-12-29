@@ -39,7 +39,7 @@ const tiers = [
     name: 'Pro',
     price: formatPrice(PAID_PLANS.pro),
     frequency: `/${PAID_PLANS.pro.period}`,
-    features: ['Unlimited signing and sending', 'Email and WhatsApp signers', 'Signing status tracking'],
+    features: ['Unlimited signing and sending', 'Email signers (WhatsApp coming soon)', 'Signing status tracking'],
     color: 'text-[#0A66C2]',
     buttonColor: 'bg-[#0A66C2] text-white hover:bg-[#08519c] focus-visible:outline-[#0A66C2]',
     highlight: true,
@@ -119,7 +119,7 @@ const Landing = () => {
             eSign your agreements on one structured platform.
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-lg md:text-2xl leading-relaxed text-slate-600 dark:text-slate-400">
-            Take every agreement from upload to signed record. Send it by email or WhatsApp, follow each
+            Take every agreement from upload to signed record. Send it by email, follow each
             step as it happens, and keep an audit trail anyone can verify.
           </p>
           <div className="mt-9 flex flex-col sm:flex-row gap-3 justify-center">
@@ -167,14 +167,14 @@ const Landing = () => {
                   step: "02",
                   title: "Prepare",
                   subtitle: "Place every field",
-                  desc: "Add each signer by email or WhatsApp number, then place signature, initials, date and text fields exactly where they belong."
+                  desc: "Add each signer by email, then place signature, initials, date and text fields exactly where they belong."
                 },
                 {
                   id: 2,
                   step: "03",
                   title: "Send & sign",
                   subtitle: "Always know where it stands",
-                  desc: "Secure signing links go out by email or WhatsApp. Watch each document move from awaiting signature to signed, then download the completed copy."
+                  desc: "Secure signing links go out by email. Watch each document move from awaiting signature to signed, then download the completed copy."
                 }
               ].map((item, i) => {
                 const isActive = activeWorkflowStep === item.id;
@@ -427,7 +427,7 @@ const Landing = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-16 md:mb-24">
             {[
               { title: "eSign documents", text: "Sign any PDF or Word file in seconds and keep a clean, signed copy.", to: "/product/esign" },
-              { title: "Send for signature", text: "Route a document to one or many signers by email or WhatsApp and see who has signed.", to: "/product/send-for-signature" },
+              { title: "Send for signature", text: "Route a document to one or many signers by email and see who has signed.", to: "/product/send-for-signature" },
               { title: "Templates", text: "Save an agreement once and reuse it. Each signer's details fill in automatically.", to: "/product/templates" },
               { title: "Invoices", text: "Professional, itemised invoices with tax and discounts in 10 currencies, delivered as a PDF.", to: "/product/invoices" },
               { title: "File conversion", text: "Convert between Word, PDF and images, merge files and password-protect PDFs.", to: "/conversion" },
@@ -486,7 +486,7 @@ const Landing = () => {
                 Draw your signature, type it in a handwriting style, or upload an image of it. Endorse runs in the browser, so signers never need to install an app.
               </p>
               <ul className="space-y-3">
-                {["Draw, type, or upload a signature", "Initials, dates, names and text fields too", "No account needed for WhatsApp signers"].map((item, i) => (
+                {["Draw, type, or upload a signature", "Initials, dates, names and text fields too", "Signing in any browser, with no app to install"].map((item, i) => (
                   <li key={i} className="flex items-center gap-3">
                     <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#0A66C2] shrink-0" />
                     <span className="text-foreground text-base font-medium">{item}</span>
@@ -557,7 +557,7 @@ const Landing = () => {
               {[
                 {
                   title: "Verified Signers",
-                  desc: "Email signers sign in with the exact address you sent to, and WhatsApp signers confirm a one-time code sent to their phone — so you know the right person signed.",
+                  desc: "Signers sign in with the exact address you sent the document to, so you know the right person signed.",
                   badge: "Identity Checks"
                 },
                 {
@@ -724,7 +724,7 @@ const Landing = () => {
                   id: "faq-4",
                   category: "Signing & Docs",
                   q: "Do my recipients need an account to sign?",
-                  a: "WhatsApp signers don't — they confirm a one-time code sent to their phone and sign straight away. Email signers sign in or create a free account with the address you sent to, so you know the right person signed. Nobody needs to download an app."
+                  a: "Yes, a free one. They sign in or create an account with the address you sent the document to, so you know the right person signed. Nobody needs to download an app. Signing with a WhatsApp code, without an account, is coming soon."
                 },
                 {
                   id: "faq-5",

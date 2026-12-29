@@ -19,7 +19,7 @@ const FRAMEWORKS = [
     name: "Evidence Act 2011",
     where: "Nigeria (section 93)",
     says: "An electronic signature can be used to prove a document was signed, where it's shown the signer meant to sign it.",
-    how: "Each signer adopts their signature with an explicit agreement, after proving who they are by email or WhatsApp code.",
+    how: "Each signer adopts their signature with an explicit agreement, after proving who they are with a verified email address.",
   },
   {
     name: "ECT Act 2002",
@@ -49,7 +49,7 @@ const FRAMEWORKS = [
     name: "eIDAS",
     where: "European Union",
     says: "Electronic signatures can't be refused as evidence solely for being electronic (Art. 25).",
-    how: "Endorse provides simple electronic signatures (SES), with each signer's identity checked by email or WhatsApp.",
+    how: "Endorse provides simple electronic signatures (SES), with each signer's identity checked by email.",
   },
 ];
 
@@ -102,7 +102,7 @@ export default function LegalCompliance() {
   const { user } = useAuth();
   useDocumentMeta(
     "Endorse for Legal & Compliance — Verified signers, a record of every signature",
-    "Every signer proves who they are by email or WhatsApp code, and every signed document records who signed and when. Simple electronic signatures under ESIGN, UETA and eIDAS."
+    "Every signer proves who they are with a verified email address, and every signed document records who signed and when. Simple electronic signatures under ESIGN, UETA and eIDAS."
   );
   const ctaHref = user ? "/dashboard" : "/auth?mode=signup&redirect=%2Fdashboard";
 
@@ -149,10 +149,10 @@ export default function LegalCompliance() {
             </p>
           </div>
           <div className="bg-white p-6 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
-            <p className="text-xl text-slate-900 dark:text-white" style={serif}>By WhatsApp</p>
+            <p className="text-xl text-slate-900 dark:text-white" style={serif}>By WhatsApp (coming soon)</p>
             <p className="mt-2 text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
-              The signer enters a 6-digit code sent to the WhatsApp number you entered. Codes expire after 5 minutes
-              and lock after 5 wrong attempts.
+              The signer will enter a 6-digit code sent to the WhatsApp number you choose. Codes will expire after
+              5 minutes and lock after 5 wrong attempts.
             </p>
           </div>
         </div>
@@ -184,7 +184,7 @@ export default function LegalCompliance() {
           </table>
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          For WhatsApp signers you also see when the message was delivered and read, and when they opened the document.
+          You also see when each signer opened the document.
           You're emailed a link to the signed copy as soon as it's signed.
         </p>
       </Section>

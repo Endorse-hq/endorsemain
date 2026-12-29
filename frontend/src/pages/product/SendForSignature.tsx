@@ -2,7 +2,7 @@ import { FeaturePage } from "@/components/FeaturePage";
 
 const RECIPIENTS = [
   { name: "Tolu Adeyemi", via: "Email", signed: true },
-  { name: "Amina Hassan", via: "WhatsApp", signed: true },
+  { name: "Amina Hassan", via: "Email", signed: true },
   { name: "Thabo Nkosi", via: "Email", signed: false },
 ];
 
@@ -42,30 +42,30 @@ function TrackingMockup() {
 export default function ProductSendForSignature() {
   return (
     <FeaturePage
-      metaTitle="Send for Signature — Collect e-signatures by email or WhatsApp | Endorse"
-      metaDescription="Send a document for signature by email or WhatsApp, see who has signed, send reminders and get notified when it's done. Free to start with Endorse."
+      metaTitle="Send for Signature — Collect e-signatures by email | Endorse"
+      metaDescription="Send a document for signature by email, see who has signed, send reminders and get notified when it's done. Free to start with Endorse."
       eyebrow="Send for Signature"
       title={<>Get it signed without <em className="text-[#0A66C2]">chasing</em> anyone.</>}
-      intro="Send a document to one person or several, by email or WhatsApp. See who has signed at a glance and get an email the moment they do."
+      intro="Send a document to one person or several, by email. See who has signed at a glance and get an email the moment they do."
       appPath="/team"
       mockup={<TrackingMockup />}
       stepsTitle="How it works"
       steps={[
         { title: "Choose a document", text: "Upload a PDF, or start from a ready-made template like an NDA or offer letter." },
-        { title: "Add your signers", text: "Enter each person's email address or WhatsApp number, and add a personal note if you like." },
+        { title: "Add your signers", text: "Enter each person's email address, and add a personal note if you like." },
         { title: "Track and get notified", text: "Watch each signature come in, nudge anyone who hasn't signed, and download the signed copy." },
       ]}
       highlightsTitle="Built for getting a yes"
       highlights={[
-        { title: "Email or WhatsApp", text: "Reach people where they actually are. WhatsApp signers don't need an Endorse account." },
-        { title: "Verified signers", text: "Email signers sign in with the address you sent to. WhatsApp signers confirm a one-time code sent to their number." },
+        { title: "WhatsApp coming soon", text: "Email works today. Soon you'll be able to send to a WhatsApp number too, and those signers won't need an account." },
+        { title: "Verified signers", text: "Signers sign in with the exact address you sent the document to." },
         { title: "Several signers at once", text: "Send to as many people as you need — each gets their own copy and their own status." },
         { title: "Live status", text: "See what's awaiting signature and what's signed, with search and filters to find any document fast." },
         { title: "Reminders in one click", text: "Resend the invitation to anyone who hasn't signed yet." },
-        { title: "Share it your way", text: "Prefer your own app? Copy the signing link, or share it through your email or WhatsApp." },
+        { title: "Share it your way", text: "Prefer your own app? Copy the signing link and share it in any app you like." },
       ]}
       faqs={[
-        { q: "Do my signers need an Endorse account?", a: "WhatsApp signers don't — they confirm a one-time code sent to their phone. Email signers sign in or create a free account with the address you sent to, so you know the right person signed." },
+        { q: "Do my signers need an Endorse account?", a: "Yes, a free one. They sign in or create an account with the address you sent the document to, so you know the right person signed." },
         { q: "Will I know when someone signs?", a: "Yes. You get an email with a link to the signed copy as soon as they sign, and the status updates on your dashboard straight away." },
         { q: "Can I send to more than one person?", a: "Yes. Each person gets their own copy to sign, and you can track each one separately." },
         { q: "What can I send?", a: "Any PDF, or one of the templates — Mutual NDA, Services Agreement, Offer Letter — or a template of your own." },

@@ -14,7 +14,7 @@ const GREETING: ChatMessage = {
   content: "Hi! I'm the Endorse assistant. Ask me anything about signing documents, sending for signature, pricing or our file tools.",
 };
 
-const SUGGESTIONS = ["How do I send a document for signature?", "What does Pro include?", "Can people sign on WhatsApp?"];
+const SUGGESTIONS = ["How do I send a document for signature?", "What does Pro include?", "Can several people sign one document?"];
 
 /** Keeps only the turns the server needs: the greeting is local, and the history is capped. */
 const historyForServer = (messages: ChatMessage[]) => messages.filter((m) => m !== GREETING).slice(-20);

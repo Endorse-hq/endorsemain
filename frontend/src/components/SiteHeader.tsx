@@ -40,7 +40,7 @@ interface NavItem {
 
 const PRODUCT: NavItem[] = [
   { label: "eSign & Documents", desc: "Send and collect legally binding e-signatures", to: "/product/esign", icon: PenTool },
-  { label: "Send for Signature", desc: "Invite signers by email or WhatsApp and track status", to: "/product/send-for-signature", icon: Users },
+  { label: "Send for Signature", desc: "Invite signers by email and track status", to: "/product/send-for-signature", icon: Users },
   { label: "Invoices", desc: "Create, send, and track professional invoices", to: "/product/invoices", icon: Receipt, badge: "New" },
   { label: "File Conversion", desc: "Convert between PDF, Word, and more in seconds", to: "/conversion", icon: FileCode },
   { label: "Templates", desc: "Reusable agreements that fill in each signer's details", to: "/product/templates", icon: Layers },

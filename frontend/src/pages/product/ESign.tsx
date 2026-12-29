@@ -56,7 +56,7 @@ export default function ProductESign() {
       faqs={[
         { q: "What files can I sign?", a: "PDF and Word documents (.doc and .docx). Word files are converted to PDF so you can sign them; the conversion keeps the text but not the original layout, so for exact formatting save your document as a PDF first." },
         { q: "Does it work on my phone?", a: "Yes. You can upload, sign with your finger and drag fields into place on a phone or tablet." },
-        { q: "Can I get other people to sign too?", a: "Yes — use Send for Signature to invite others by email or WhatsApp and track who has signed." },
+        { q: "Can I get other people to sign too?", a: "Yes — use Send for Signature to invite others by email and track who has signed." },
         { q: "How much does it cost?", a: "You can start for free. Create an account and sign your first document today." },
       ]}
       closingTitle={<>Your next signature is <span className="text-[#FFC83D]">one upload</span> away.</>}

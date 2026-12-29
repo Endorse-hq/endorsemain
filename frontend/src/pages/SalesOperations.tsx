@@ -172,7 +172,7 @@ export default function SalesOperations() {
   const { user } = useAuth();
   useDocumentMeta(
     "Endorse for Sales & Operations — Get contracts signed the same day",
-    "Send proposals and contracts as a signing link by email or WhatsApp, see the moment they're signed, and invoice the same day. Free to start."
+    "Send proposals and contracts as a signing link by email, see the moment they're signed, and invoice the same day. Free to start."
   );
   // These buttons are about sending, so they open Send for Signature; new visitors sign up first.
   const ctaHref = user ? "/team" : "/auth?mode=signup&redirect=%2Fteam";

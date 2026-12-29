@@ -35,7 +35,7 @@ export default function ProductTemplates() {
       steps={[
         { title: "Pick a template", text: "Start with a Mutual NDA, Services Agreement or Offer Letter, or one you've saved yourself." },
         { title: "Fill in the blanks", text: "Signer details and the date fill in automatically. Add anything else, like a job title or fee, once." },
-        { title: "Send for signature", text: "Each person gets their own personalised copy to sign by email or WhatsApp." },
+        { title: "Send for signature", text: "Each person gets their own personalised copy to sign by email." },
       ]}
       highlightsTitle="Less typing, fewer mistakes"
       highlights={[

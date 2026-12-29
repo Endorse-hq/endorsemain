@@ -136,7 +136,7 @@ export default function HrRecruiting() {
   const { user } = useAuth();
   useDocumentMeta(
     "Endorse for HR & Recruiting — Offer letters signed from any phone",
-    "Send offer letters, NDAs and onboarding forms by WhatsApp or email, let candidates sign from their phone, and track every signature. Free to start."
+    "Send offer letters, NDAs and onboarding forms by email, let candidates sign from their phone, and track every signature. Free to start."
   );
   // These buttons are about sending, so they open Send for Signature; new visitors sign up first.
   const ctaHref = user ? "/team" : "/auth?mode=signup&redirect=%2Fteam";
@@ -154,7 +154,7 @@ export default function HrRecruiting() {
               Their first <em className="text-[#0A66C2]">yes</em> should feel like day one.
             </h1>
             <p className="mt-6 max-w-md text-base leading-relaxed text-[#475569] dark:text-slate-400">
-              Offer letter, NDA, tax forms and handbook — sent by WhatsApp or email for your candidate to sign from
+              Offer letter, NDA, tax forms and handbook — sent by email for your candidate to sign from
               their phone, and back on your dashboard the moment they do.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-5">
@@ -231,7 +231,7 @@ export default function HrRecruiting() {
           <div className="rounded-3xl bg-[#FFF4D6] p-8 dark:bg-slate-900">
             <p className="text-2xl text-[#0F172A] dark:text-white" style={serif}>For your new hire</p>
             <ul className="mt-5 space-y-3 text-[15px] text-[#475569] dark:text-slate-400">
-              <li>Sign from WhatsApp with a one-time code — no account, no app.</li>
+              <li>Open the link in the email and sign in any browser. No app to install.</li>
               <li>Readable on a phone — no pinch-zooming a PDF.</li>
               <li>Readable and signable with a thumb, start to finish.</li>
             </ul>
