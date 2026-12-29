@@ -22,6 +22,7 @@ import {
   signingLink,
   tagLabel,
   templateInputTags,
+  WHATSAPP_SENDING,
 } from './signingUtils';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { type DraftField, FieldPlacer } from './FieldPlacer';
@@ -601,7 +602,7 @@ export const SendAgreementModal: React.FC<SendAgreementModalProps> = ({ template
                         <Label htmlFor={`name-${i}`} className={fieldLabel}>Name</Label>
                         <Input id={`name-${i}`} value={r.name} autoComplete="off" onChange={(e) => updateRecipient(i, { name: e.target.value })} className="h-10 text-sm" />
                       </div>
-                      <div>
+                      {WHATSAPP_SENDING && <div>
                         <Label htmlFor={`channel-${i}`} className={fieldLabel}>Send by</Label>
                         <select
                           id={`channel-${i}`}
@@ -612,8 +613,8 @@ export const SendAgreementModal: React.FC<SendAgreementModalProps> = ({ template
                           <option value="email">Email</option>
                           <option value="whatsapp">WhatsApp</option>
                         </select>
-                      </div>
-                      <div className="sm:col-span-2">
+                      </div>}
+                      <div className={WHATSAPP_SENDING ? 'sm:col-span-2' : ''}>
                         {r.channel === 'email' ? (
                           <>
                             <Label htmlFor={`contact-${i}`} className={fieldLabel}>Email address</Label>

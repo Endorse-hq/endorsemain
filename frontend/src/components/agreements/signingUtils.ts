@@ -1,5 +1,11 @@
 import DOMPurify from 'dompurify';
 
+/**
+ * Whether senders can choose WhatsApp. Off until Meta approves the document_signing_invite and signing_code
+ * templates and the backend has its WhatsApp keys; documents already sent by WhatsApp are not affected.
+ */
+export const WHATSAPP_SENDING: boolean = false;
+
 /** With several signers, a WhatsApp link also says which signer it is for. */
 export const signingLink = (documentId: string, channel?: string, signerId?: string) =>
   `${window.location.origin}/sign/${documentId}${channel === 'whatsapp' ? `/verify${signerId ? `?signer=${signerId}` : ''}` : ''}`;
