@@ -228,6 +228,16 @@ test("rules: an admin address only counts once it is verified", async () => {
   for (const email of ADMIN_EMAILS) assert.equal(await client("GET", "users/someone", claims("staff", email)), 200);
 });
 
+test("rules: anyone can read published posts, but only admins can see drafts", async () => {
+  await db.doc("blogs/b").set({ title: "Live" });
+  await db.doc("blog_drafts/d").set({ title: "Not ready" });
+  assert.equal(await client("GET", "blogs/b", claims("reader")), 200);
+  assert.equal(await client("GET", "blog_drafts/d", claims("reader")), 403);
+  assert.equal(await client("GET", "blog_drafts/d", claims("fake", ADMIN_EMAILS[0], false)), 403);
+  assert.equal(await client("PATCH", "blog_drafts/d", claims("reader"), { title: "x" }), 403);
+  assert.equal(await client("PATCH", "blog_drafts/d", claims("staff", ADMIN_EMAILS[0]), { title: "x" }), 200);
+});
+
 test("rules: people can't touch their own plan or team", async () => {
   await db.doc("users/me").set({ plan: "free", name: "Me" });
   for (const field of ["plan", "teamId", "paymentProvider", "polarCustomerId", "planStatus"]) {

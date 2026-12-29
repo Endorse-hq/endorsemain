@@ -31,6 +31,8 @@ const insertImages = async (quill: any, index: number, files: File[]) => {
     for (const file of files) {
       const image = await compressImage(file, INLINE_IMAGE);
       quill.insertEmbed(index, 'image', image, 'user');
+      const description = window.prompt("Describe this picture in a few words, for Google and for people who can't see it (optional)")?.trim();
+      if (description) quill.formatText(index, 1, 'alt', description, 'user');
       index += 1;
     }
     quill.setSelection(index, 0);
@@ -40,6 +42,16 @@ const insertImages = async (quill: any, index: number, files: File[]) => {
     toast.error(error instanceof Error ? error.message : "Failed to add image", { id: toastId });
   }
 };
+
+const BaseVideo = Quill.import('formats/video') as any;
+
+/** Quill saves a video as a plain link, so it wouldn't play in the published post. This keeps the player. */
+class PlayableVideo extends BaseVideo {
+  html() {
+    return (this as any).domNode.outerHTML;
+  }
+}
+Quill.register('formats/video', PlayableVideo as any, true);
 
 const BaseClipboard = Quill.import('modules/clipboard') as any;
 
@@ -80,7 +92,8 @@ const fontPickerCss = FONTS.map(({ value, label, css }) => `
 
 interface RichTextEditorProps {
   value: string;
-  onChange: (value: string) => void;
+  /** `byUser` is false when the editor only tidied the text it was given. */
+  onChange: (value: string, byUser: boolean) => void;
   placeholder?: string;
 }
 
@@ -92,7 +105,7 @@ const RichTextEditor: React.FC<RichTextEditorProps> = ({ value, onChange, placeh
     table: true,
     toolbar: {
       container: [
-        [{ 'header': [1, 2, 3, 4, false] }, { 'font': [false, ...FONTS.map((f) => f.value)] }, { 'size': ['small', false, 'large', 'huge'] }],
+        [{ 'header': [2, 3, 4, false] }, { 'font': [false, ...FONTS.map((f) => f.value)] }, { 'size': ['small', false, 'large', 'huge'] }],
         ['bold', 'italic', 'underline', 'strike', { 'color': [] }, { 'background': [] }],
         [{ 'list': 'bullet' }, { 'list': 'ordered' }, { 'align': [] }, 'blockquote'],
         ['link', 'image', 'video', 'table', 'code-block'],
@@ -169,7 +182,7 @@ const RichTextEditor: React.FC<RichTextEditorProps> = ({ value, onChange, placeh
           border-radius: 12px;
           background: #ffffff;
           position: sticky;
-          top: 64px;
+          top: 61px;
           z-index: 30;
           padding: 8px;
           font-family: inherit;
@@ -177,12 +190,21 @@ const RichTextEditor: React.FC<RichTextEditorProps> = ({ value, onChange, placeh
         .rich-text-editor .ql-toolbar.ql-snow .ql-formats { margin: 2px 10px 2px 0; }
         .rich-text-editor .ql-editor.ql-blank::before { color: #b3b3b1; font-style: normal; left: 0; }
         .rich-text-editor .ql-editor { line-height: inherit; padding: 1.5rem 0; overflow-y: visible; }
+        /* The editor removes spacing between paragraphs and shrinks headings. These match the published post. */
+        .rich-text-editor .ql-editor p { margin: 1.2em 0; }
+        .rich-text-editor .ql-editor > :first-child { margin-top: 0; }
+        .rich-text-editor .ql-editor h1, .rich-text-editor .ql-editor h2 { font-size: 1.8em; line-height: 1.11; margin: 1.56em 0 0.89em; }
+        .rich-text-editor .ql-editor h3 { font-size: 1.5em; line-height: 1.33; margin: 1.6em 0 0.67em; }
+        .rich-text-editor .ql-editor h4 { font-size: 1em; line-height: 1.6; margin: 1.8em 0 0.6em; }
+        .rich-text-editor .ql-editor ol { margin: 1.2em 0; padding: 0; }
+        .rich-text-editor .ql-editor li { margin: 0.6em 0; }
+        .rich-text-editor .ql-editor blockquote { margin: 1.6em 0; padding-left: 1.07em; }
       `}</style>
       <ReactQuill
         ref={quillRef}
         theme="snow"
         value={value}
-        onChange={(html) => { onChange(html); refreshInTable(); }}
+        onChange={(html, _delta, source) => { onChange(html, source === 'user'); refreshInTable(); }}
         onChangeSelection={refreshInTable}
         modules={modules}
         formats={FORMATS}

@@ -107,6 +107,9 @@ export const cleanPastedHtml = (html: string) => {
   doc.querySelectorAll<HTMLElement>("[style]").forEach((el) => {
     for (const prop of ["color", "background", "background-color", "font-size", "font-family", "line-height"]) el.style.removeProperty(prop);
   });
+  // Copied non-breaking spaces stop lines wrapping between words.
+  const texts = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) texts.currentNode.nodeValue = texts.currentNode.nodeValue!.replace(/\u00a0/g, " ");
   // Innermost first, so a table inside a cell becomes plain text of that cell.
   const tables = Array.from(doc.querySelectorAll("table"));
   tables.reverse().forEach((table) => {

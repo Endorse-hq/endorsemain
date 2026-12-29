@@ -4,19 +4,20 @@ import { Input } from "@/components/ui/input";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { isImageSrc } from "@/lib/blogImage";
+import { plainText, postDate, readingTime, summaryOf } from "@/lib/blogContent";
+import { useDocumentMeta } from "@/components/FeaturePage";
 import { NewsletterForm } from "@/components/NewsletterForm";
 import { toast } from "sonner";
 import { ArrowRight, Search, Share2, X } from "lucide-react";
-
-const plainText = (html: unknown) =>
-  String(html ?? "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
 
 const postUrl = (post: any) => `${window.location.origin}/blog/${post.slug || post.id}`;
 
 const Blog = () => {
   const [posts, setPosts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [search, setSearch] = useState("");
+  useDocumentMeta("Endorse Blog: E-signature guides and product updates", "Product updates and practical advice on e-signatures, contracts and managing documents, from the Endorse team.", "/blog");
 
   useEffect(() => {
     const fetchPosts = async () => {
@@ -26,19 +27,13 @@ const Blog = () => {
         
         const q = query(collection(db, "blogs"), orderBy("createdAt", "desc"));
         const querySnapshot = await getDocsFromServer(q);
-        const fetchedPosts = querySnapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
+        setPosts(querySnapshot.docs.map((doc) => {
+          const post: any = { ...doc.data(), id: doc.id };
+          return { ...post, excerpt: summaryOf(post), readTime: readingTime(post.content), date: postDate(post.createdAt), text: plainText(post.content) };
         }));
-
-        if (fetchedPosts.length > 0) {
-          setPosts(fetchedPosts);
-        } else {
-          setPosts([]);
-        }
       } catch (error) {
         console.error("Error fetching blogs:", error);
-        setPosts([]);
+        setFailed(true);
       } finally {
         setLoading(false);
       }
@@ -54,7 +49,7 @@ const Blog = () => {
     if (!query) return posts;
     const words = query.split(/\s+/);
     return posts.filter((post) => {
-      const haystack = [post.title, post.excerpt, post.category, post.author, plainText(post.content)].join(" ").toLowerCase();
+      const haystack = [post.title, post.excerpt, post.category, post.author, post.text].join(" ").toLowerCase();
       return words.every((w) => haystack.includes(w));
     });
   }, [posts, query]);
@@ -66,8 +61,12 @@ const Blog = () => {
     if (navigator.share) {
       navigator.share({ title: post.title, text: post.excerpt, url }).catch(() => {});
     } else {
-      await navigator.clipboard.writeText(url);
-      toast.success("Link copied to clipboard");
+      try {
+        await navigator.clipboard.writeText(url);
+        toast.success("Link copied to clipboard");
+      } catch {
+        toast.error("Couldn't copy the link. Please open the article and copy its address.");
+      }
     }
   };
 
@@ -124,8 +123,8 @@ const Blog = () => {
           {/* Featured Post */}
           {featured && (
             <div className="mb-12 md:mb-20">
-              <Link to={`/blog/${featured.slug || featured.id}`} className="group relative rounded-2xl bg-card border border-border overflow-hidden grid md:grid-cols-2 md:gap-8 hover:shadow-lg transition-all duration-500 block">
-                <div className="aspect-video md:aspect-auto bg-secondary/50 relative overflow-hidden">
+              <Link to={`/blog/${featured.slug || featured.id}`} className="group relative rounded-2xl bg-card border border-border overflow-hidden grid md:grid-cols-2 md:items-center md:gap-8 hover:shadow-lg transition-all duration-500 block">
+                <div className="aspect-video bg-secondary/50 md:rounded-r-2xl relative overflow-hidden">
                    {isImageSrc(featured.image) ? (
                      <img src={featured.image} alt={featured.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
                    ) : (
@@ -136,7 +135,7 @@ const Blog = () => {
                   <div className="flex items-center gap-3 text-sm text-muted-foreground mb-4">
                     <span className="text-primary font-medium px-2.5 py-0.5 rounded-full bg-primary/10 text-xs uppercase tracking-wide">Featured</span>
                     <span>•</span>
-                    <span>{featured.createdAt?.seconds ? new Date(featured.createdAt.seconds * 1000).toLocaleDateString() : 'Recent'}</span>
+                    <span>{[featured.date, featured.readTime].filter(Boolean).join(' · ')}</span>
                   </div>
                   <h2 className="font-display text-2xl sm:text-3xl md:text-4xl font-bold mb-4 group-hover:text-primary transition-colors break-words">
                     {featured.title}
@@ -191,7 +190,7 @@ const Blog = () => {
                   </p>
                   <div className="flex items-center justify-between pt-4 border-t border-border/50 mt-auto">
                     <div className="text-xs text-muted-foreground">
-                      {post.author}
+                      {[post.author, post.date].filter(Boolean).join(' · ')}
                     </div>
                     <div className="flex items-center gap-1">
                       <button
@@ -214,7 +213,8 @@ const Blog = () => {
             ))}
           </div>
           
-          {!loading && posts.length === 0 && (
+          {failed && <p className="py-12 text-center text-muted-foreground">The articles couldn't load. Please refresh the page.</p>}
+          {!loading && !failed && posts.length === 0 && (
             <p className="py-12 text-center text-muted-foreground">No articles yet — check back soon.</p>
           )}
           {loading && <p className="py-12 text-center text-muted-foreground">Loading articles…</p>}

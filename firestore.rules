@@ -278,6 +278,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Unpublished blog posts. Readers must never see these, so they are kept apart from /blogs.
+    match /blog_drafts/{draftId} {
+      allow read, write: if isAdmin();
+    }
+
     match /tutorials/{tutorialId} {
       allow read: if true;
       allow write: if isAdmin();

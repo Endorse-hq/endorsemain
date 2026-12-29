@@ -40,19 +40,26 @@ interface FeaturePageProps {
   closingTitle: ReactNode;
 }
 
-/** Sets the tab title and meta description while the page is shown, restoring the defaults after. */
-export const useDocumentMeta = (title: string, description: string) => {
+/**
+ * Sets the tab title and meta description while the page is shown, restoring the defaults after.
+ * `path` is the page's own address for search engines; index.html gives the home page for every page.
+ */
+export const useDocumentMeta = (title: string, description: string, path?: string) => {
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     const prevTitle = document.title;
     const prevDescription = meta?.content;
     document.title = title;
     if (meta) meta.content = description;
+    const canonical = path ? document.querySelector<HTMLLinkElement>('link[rel="canonical"]') : null;
+    const prevCanonical = canonical?.href;
+    if (canonical) canonical.href = `https://use-endorse.com${path}`;
     return () => {
       document.title = prevTitle;
       if (meta && prevDescription !== undefined) meta.content = prevDescription;
+      if (canonical && prevCanonical) canonical.href = prevCanonical;
     };
-  }, [title, description]);
+  }, [title, description, path]);
 };
 
 /** Shared layout for the Product menu pages: what it is, how it works, what you get, FAQ, Get Started. */

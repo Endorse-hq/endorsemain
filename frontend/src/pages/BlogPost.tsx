@@ -6,36 +6,34 @@ import { Button } from "@/components/ui/button";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { ArrowLeft, Loader2, Share2 } from "lucide-react";
-
 import { toast } from "sonner";
-import "@/lib/editorFonts";
-import { isImageSrc } from "@/lib/blogImage";
-
-interface BlogPost {
-  title: string;
-  excerpt: string;
-  content: string;
-  category: string;
-  author: string;
-  image: string;
-  createdAt: any;
-}
-
+import { BlogArticle } from "@/components/blog/BlogArticle";
+import { useDocumentMeta } from "@/components/FeaturePage";
+import { type BlogPostRecord, summaryOf } from "@/lib/blogContent";
 
 const BlogPost = () => {
   const { id } = useParams();
-  const [post, setPost] = useState<BlogPost | null>(null);
+  const [post, setPost] = useState<BlogPostRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  useDocumentMeta(
+    post ? `${post.title} | Endorse Blog` : "Endorse Blog",
+    post ? summaryOf(post) || post.title : "Product updates and practical advice on e-signatures and documents.",
+    `/blog/${post?.slug || id}`
+  );
 
   useEffect(() => {
     const fetchPost = async () => {
       if (!id) return;
+      setPost(null);
+      setFailed(false);
+      setLoading(true);
       try {
         // Try to fetch by ID first
         try {
           const docSnap = await getDocFromServer(doc(db, "blogs", id));
           if (docSnap.exists()) {
-            setPost(docSnap.data() as BlogPost);
+            setPost({ ...docSnap.data(), id: docSnap.id } as BlogPostRecord);
             setLoading(false);
             return;
           }
@@ -47,13 +45,11 @@ const BlogPost = () => {
         const q = query(collection(db, "blogs"), where("slug", "==", id));
         const querySnapshot = await getDocs(q);
         if (!querySnapshot.empty) {
-          setPost(querySnapshot.docs[0].data() as BlogPost);
-        } else {
-          toast.error("Post not found");
+          setPost({ ...querySnapshot.docs[0].data(), id: querySnapshot.docs[0].id } as BlogPostRecord);
         }
       } catch (error) {
         console.error("Error fetching post:", error);
-        toast.error("Failed to load post");
+        setFailed(true);
       } finally {
         setLoading(false);
       }
@@ -63,6 +59,17 @@ const BlogPost = () => {
     window.scrollTo(0, 0);
   }, [id]);
 
+
+  const share = async () => {
+    const url = window.location.href;
+    if (navigator.share) return void navigator.share({ title: post?.title, url }).catch(() => {});
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Link copied to clipboard");
+    } catch {
+      toast.error("Couldn't copy the link. Please copy it from the address bar.");
+    }
+  };
 
   if (loading) {
     return (
@@ -80,8 +87,8 @@ const BlogPost = () => {
       <div className="min-h-screen flex flex-col bg-background">
         <SiteHeader />
         <main className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-24 text-center">
-          <h1 className="text-2xl md:text-3xl font-bold">Post not found</h1>
-          <p className="text-muted-foreground">This article may have been moved or removed.</p>
+          <h1 className="text-2xl md:text-3xl font-bold">{failed ? "This article couldn't load" : "Post not found"}</h1>
+          <p className="text-muted-foreground">{failed ? "Please check your connection and refresh the page." : "This article may have been moved or removed."}</p>
           <Button asChild className="h-12 rounded-full bg-[#0A66C2] px-6 font-bold text-white hover:bg-[#08519c]">
             <Link to="/blog">Back to Blog</Link>
           </Button>
@@ -100,68 +107,14 @@ const BlogPost = () => {
           <Link to="/blog" className="-ml-2 mb-4 md:mb-6 inline-flex h-10 items-center gap-2 rounded-full px-2 text-sm font-semibold text-[#0A66C2] hover:bg-[#0A66C2]/5 hover:text-[#08519c]">
             <ArrowLeft className="w-4 h-4" /> All articles
           </Link>
-          <header className="mb-10 md:mb-12">
-            <div className="flex items-center gap-3 text-sm text-primary font-bold uppercase tracking-wider mb-6">
-              <span className="px-3 py-1 rounded-full bg-primary/10">{post.category}</span>
-            </div>
-            <h1 className="font-display text-3xl sm:text-4xl md:text-5xl font-bold mb-6 md:mb-8 leading-tight tracking-tight break-words">
-              {post.title}
-            </h1>
-
-            {post.image && (
-              <div className="w-full aspect-video rounded-2xl md:rounded-3xl overflow-hidden mb-8 md:mb-12 shadow-xl">
-                {isImageSrc(post.image) ? (
-                  <img 
-                    src={post.image} 
-                    alt={post.title} 
-                    className="w-full h-full object-cover" 
-                  />
-                ) : (
-                  <div className={`w-full h-full ${post.image}`} />
-                )}
-              </div>
-            )}
-            
-            <div className="flex flex-wrap items-center justify-between gap-4 py-4 md:py-6 border-y border-border/50">
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-                <div className="text-sm text-muted-foreground">
-                  <span className="font-medium text-foreground">{post.author}</span>
-                </div>
-                <div className="text-sm text-muted-foreground">
-                  {post.createdAt?.seconds ? new Date(post.createdAt.seconds * 1000).toLocaleDateString() : 'Recent'}
-                </div>
-              </div>
-              
-              <div className="flex items-center gap-3">
-                 <Button variant="ghost" size="icon" className="h-11 w-11 rounded-full" onClick={() => {
-                    if (navigator.share) {
-                        navigator.share({
-                            title: post.title,
-                            url: window.location.href
-                        });
-                    } else {
-                        navigator.clipboard.writeText(window.location.href);
-                        toast.success("Link copied to clipboard");
-                    }
-                 }} aria-label="Share post">
-                    <Share2 className="w-4 h-4" />
-                 </Button>
-              </div>
-            </div>
-          </header>
-
-          <div 
-            className="prose md:prose-lg lg:prose-xl dark:prose-invert max-w-none mb-16 leading-relaxed
-              prose-img:rounded-2xl prose-img:shadow-lg prose-img:mx-auto
-              prose-headings:font-display prose-headings:font-bold
-              prose-a:text-primary prose-a:no-underline hover:prose-a:underline"
-            style={{ overflowWrap: 'break-word' }}
-            // Editor content often joins every word with &nbsp;, which makes a whole
-            // paragraph one unbreakable "word" that then splits mid-word on phones.
-            dangerouslySetInnerHTML={{ __html: (post.content || "").replace(/&nbsp;|\u00a0/g, " ") }}
+          <BlogArticle
+            post={post}
+            actions={
+              <Button variant="ghost" size="icon" className="h-11 w-11 rounded-full" onClick={share} aria-label="Share post">
+                <Share2 className="w-4 h-4" />
+              </Button>
+            }
           />
-
-
 
           <footer className="pt-10 md:pt-12 border-t border-border">
             <div className="bg-secondary/30 rounded-2xl p-6 md:p-8 text-center">
